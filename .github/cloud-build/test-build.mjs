@@ -1,0 +1,57 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { makePlan, seedConfig, verifyConfig, feedLocks, verifyMetadata, verifyPartitionSizes, readTarEntries, requireManifest } from './build-config.mjs';
+
+test('Optional plugins stay unselected; explicit and extra selections are honored', () => {
+  assert.deepEqual(makePlan({}).packages, []);
+  const plan = makePlan({ prism: true, mwan3: true, extra_packages: 'curl luci-app-prism curl' });
+  assert.deepEqual(plan.packages, ['curl', 'luci-app-mwan3', 'luci-app-prism']);
+  assert.match(seedConfig(plan), /CONFIG_PACKAGE_luci-app-prism=y/);
+});
+test('Reject shell/config injection and malformed inputs', () => {
+  for (const extra_packages of ['curl;id', '$(id)', 'curl\nCONFIG_DEBUG=y', '-curl', '../../foo', 'foo#bar'])
+    assert.throws(() => makePlan({ extra_packages }));
+  assert.throws(() => makePlan({ prism: 'yes' }));
+  assert.throws(() => makePlan({ parallel_jobs: '99' }));
+});
+test('Reject silent loss of packages, drivers, board choice or ramdisk option', () => {
+  const plan = makePlan({ prism: true });
+  const config = seedConfig(plan) + ['kmod-zte-npu', 'kmod-zte-fnoffload', 'kmod-npu-tun', 'kmod-zte-rtl8372n'].map(p => `CONFIG_PACKAGE_${p}=y`).join('\n');
+  verifyConfig(config, plan);
+  assert.throws(() => verifyConfig(config.replace('CONFIG_PACKAGE_luci-app-prism=y', ''), plan));
+  assert.throws(() => verifyConfig(config + '\nCONFIG_TARGET_zte_zx279133_DEVICE_other=y', plan));
+  assert.throws(() => verifyConfig(config.replace('CONFIG_TARGET_ROOTFS_INITRAMFS=y', ''), plan));
+});
+test('Respect exact official feed pins; reject moving branches', () => {
+  const pin = 'a'.repeat(40);
+  assert.equal(feedLocks(`src-git luci https://github.com/fxfall/luci.git^${pin}\n`)[0].sha, pin);
+  assert.throws(() => feedLocks('src-git luci https://github.com/fxfall/luci.git;master'));
+});
+test('Reject wrong model and oversized partitions', () => {
+  const metadata = { supported_devices: ['zte,zx279133-sr1010-max'], version: { target: 'zte/zx279133', board: 'zte_zx279133-sr1010-max' } };
+  verifyMetadata(metadata);
+  assert.throws(() => verifyMetadata({ ...metadata, supported_devices: ['zte,zx279133-sr1010'] }));
+  const entries = [{ name: 'sysupgrade-test/kernel', size: 16 * 1024 ** 2 }, { name: 'sysupgrade-test/root', size: 106 * 1024 ** 2 }];
+  verifyPartitionSizes(entries);
+  assert.throws(() => verifyPartitionSizes([{ ...entries[0], size: entries[0].size + 1 }, entries[1]]));
+  assert.throws(() => verifyPartitionSizes([entries[0], { ...entries[1], size: entries[1].size + 1 }]));
+});
+test('Read sysupgrade tar headers and reject a corrupted checksum', () => {
+  const header = Buffer.alloc(512); header.write('sysupgrade-test/kernel'); header.write('00000000001\0', 124); header.fill(32, 148, 156);
+  header.write('0', 156); header.write('ustar\0', 257);
+  const sum = [...header].reduce((a, b) => a + b, 0); header.write(sum.toString(8).padStart(6, '0') + '\0 ', 148);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zwrt-cloud-test-'));
+  try {
+    const file = path.join(dir, 'image.bin'); fs.writeFileSync(file, Buffer.concat([header, Buffer.alloc(512), Buffer.alloc(1024)]));
+    assert.equal(readTarEntries(file)[0].size, 1);
+    header[0] ^= 1; fs.writeFileSync(file, Buffer.concat([header, Buffer.alloc(512), Buffer.alloc(1024)]));
+    assert.throws(() => readTarEntries(file));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+test('Reject a package missing from the actual firmware manifest', () => {
+  requireManifest('luci-app-prism - 1.0.0-r17\n', ['luci-app-prism']);
+  assert.throws(() => requireManifest('base-files - 1\n', ['luci-app-prism']));
+});

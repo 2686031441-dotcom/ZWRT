@@ -1,0 +1,155 @@
+name: Build SR1010 Max - Official
+
+on:
+  workflow_dispatch:
+    inputs:
+      prism:
+        description: 'Prism 透明代理管理'
+        type: boolean
+        default: false
+      mwan3:
+        description: 'mwan3 多线管理'
+        type: boolean
+        default: false
+      upnp:
+        description: 'UPnP / NAT-PMP 管理'
+        type: boolean
+        default: false
+      iptv:
+        description: 'ZTE IPTV 管理'
+        type: boolean
+        default: false
+      fwupdate:
+        description: 'GitHub 固件更新管理插件'
+        type: boolean
+        default: false
+      lxc:
+        description: 'LXC 容器管理（会增加体积和编译时间）'
+        type: boolean
+        default: false
+      extra_packages:
+        description: '其他软件包名称，空格分隔；留空则不额外添加'
+        type: string
+        default: ''
+      initramfs:
+        description: '同时生成 initramfs 救援镜像'
+        type: boolean
+        default: true
+      parallel_jobs:
+        description: '编译并行数'
+        type: choice
+        options: ['4', '2', '1']
+        default: '4'
+      download_cache:
+        description: '复用源码下载缓存（不复用编译目录）'
+        type: boolean
+        default: true
+  push:
+    branches: [master]
+    paths:
+      - '.github/workflows/build-sr1010-max.yml'
+      - '.github/cloud-build/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sr1010-max-official-${{ github.repository }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  validate:
+    name: Validate cloud build controls
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/cloud-build
+          persist-credentials: false
+      - name: Check scripts and selection/image validation
+        run: |
+          bash -n .github/cloud-build/build.sh .github/cloud-build/sync-upstream.sh
+          node --test .github/cloud-build/test-build.mjs
+
+  sync:
+    name: Sync upstream and freeze source revision
+    if: github.event_name == 'workflow_dispatch'
+    needs: validate
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    outputs:
+      source_sha: ${{ steps.source.outputs.source_sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: master
+          fetch-depth: 0
+      - name: Merge upstream without discarding cloud controls
+        id: source
+        run: bash .github/cloud-build/sync-upstream.sh
+
+  build:
+    name: Build official SR1010 Max firmware
+    needs: [validate, sync]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 350
+    env:
+      SOURCE_SHA: ${{ needs.sync.outputs.source_sha }}
+      INPUTS_JSON: ${{ toJSON(inputs) }}
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: .github/cloud-build
+          persist-credentials: false
+      - name: Save selected options
+        run: node .github/cloud-build/build-config.mjs plan
+      - name: Reclaim runner disk and install build dependencies
+        run: bash .github/cloud-build/build.sh environment
+      - name: Check out untouched official source
+        run: bash .github/cloud-build/build.sh source
+      - name: Restore source downloads
+        if: inputs.download_cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/zwrt-source/dl
+          key: zwrt-dl-v1-${{ runner.os }}-${{ needs.sync.outputs.source_sha }}
+          restore-keys: zwrt-dl-v1-${{ runner.os }}-
+          upload-chunk-size: 33554432
+      - name: Install pinned feeds and resolve selected packages
+        run: bash .github/cloud-build/build.sh configure
+      - name: Download and check sources
+        run: bash .github/cloud-build/build.sh download
+      - name: Compile firmware
+        run: bash .github/cloud-build/build.sh compile
+      - name: Verify model, image metadata, limits and checksums
+        run: bash .github/cloud-build/build.sh collect
+      - name: Save diagnostics even after failure
+        if: always()
+        run: bash .github/cloud-build/build.sh diagnostics
+      - name: Upload verified firmware
+        if: success()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sr1010-max-official-${{ github.run_number }}-${{ github.run_attempt }}
+          path: firmware/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+      - name: Upload build record and logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sr1010-max-build-record-${{ github.run_number }}-${{ github.run_attempt }}
+          path: build-record/
+          if-no-files-found: warn
+          retention-days: 14
+          compression-level: 6

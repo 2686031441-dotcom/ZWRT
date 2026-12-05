@@ -1,0 +1,161 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
+
+export const FEATURES = {
+  prism: ['luci-app-prism'], mwan3: ['luci-app-mwan3'], upnp: ['luci-app-upnp'],
+  iptv: ['luci-app-zte-iptv'], fwupdate: ['luci-app-fwupdate'], lxc: ['luci-app-lxc'],
+};
+export const DEVICE = 'zte_zxslc-sr1010-max';
+const REQUIRED = ['kmod-zte-npu', 'kmod-zte-fnoffload', 'kmod-npu-tun', 'kmod-zte-rtl8372n'];
+function check(ok, message) { if (!ok) throw new Error(message); }
+function bool(value, fallback = false) {
+  if (value === undefined) return fallback;
+  check(value === true || value === false || value === 'true' || value === 'false', 'Invalid boolean input.');
+  return value === true || value === 'true';
+}
+export function makePlan(inputs) {
+  const selected = [];
+  for (const [feature, packages] of Object.entries(FEATURES)) if (bool(inputs[feature])) selected.push(...packages);
+  check(typeof (inputs.extra_packages ?? '') === 'string', 'Other packages must be text.');
+  const extra = (inputs.extra_packages ?? '').trim().split(/\s+/).filter(Boolean);
+  check(extra.length <= 80 && extra.every(p => /^[A-Za-z0-9][A-Za-z0-9+_.-]{0,99}$/.test(p)), 'Use space-separated package names only.');
+  selected.push(...extra);
+  const packages = [...new Set(selected)].sort();
+  const parallel_jobs = String(inputs.parallel_jobs ?? '4');
+  check(['1', '2', '4'].includes(parallel_jobs), 'Parallel jobs must be 1, 2 or 4.');
+  return { device: DEVICE, packages, initramfs: bool(inputs.initramfs, true), parallel_jobs,
+    download_cache: bool(inputs.download_cache, true), local_patches: false };
+}
+export function seedConfig(plan) {
+  return ['CONFIG_TARGET_zte=y', 'CONFIG_TARGET_zte_zx279133=y', `CONFIG_TARGET_zte_zx279133_DEVICE_${DEVICE}=y`,
+    ...(plan.initramfs ? ['CONFIG_TARGET_ROOTFS_INITRAMFS=y'] : ['# CONFIG_TARGET_ROOTFS_INITRAMFS is not set']),
+    ...plan.packages.map(p => `CONFIG_PACKAGE_${p}=y`), ''].join('\n');
+}
+export function verifyConfig(config, plan) {
+  const lines = new Set(config.split(/\r?\n/));
+  for (const line of ['CONFIG_TARGET_zte=y', 'CONFIG_TARGET_zte_zx279133=y', `CONFIG_TARGET_zte_zx279133_DEVICE_${DEVICE}=y`,
+    ...[...REQUIRED, ...plan.packages].map(p => `CONFIG_PACKAGE_${p}=y`)]) check(lines.has(line), `Required selection did not resolve: ${line}`);
+  const boards = [...lines].filter(s => /^CONFIG_TARGET_zte_zx279133_DEVICE_.*=y$/.test(s));
+  check(boards.length === 1, 'Expected exactly one selected board.');
+  check(lines.has('CONFIG_TARGET_ROOTFS_INITRAMFS=y') === plan.initramfs, 'Initramfs selection did not resolve as requested.');
+}
+export function feedLocks(text) {
+  const result = [];
+  for (const line of text.split(/\r?\n/).map(s => s.trim()).filter(s => s && !s.startsWith('#'))) {
+    const match = line.match(/^src-git(?:-full)?\s+([A-Za-z0-9_-]+)\s+(https:\/\/\S+)\^([0-9a-f]{40})$/);
+    check(match, `Official feed is not pinned to a commit: ${line}`);
+    check(!result.some(f => f.name === match[1]), 'Duplicate feed name.');
+    result.push({ name: match[1], url: match[2], sha: match[3] });
+  }
+  check(result.length > 0, 'No pinned feeds found.');
+  return result;
+}
+export function verifyMetadata(metadata) {
+  check(metadata.supported_devices?.includes('zte,zx279133-sr1010-max'), 'Image is not compatible with SR1010 Max.');
+  check(metadata.version?.target === 'zte/zx279133', 'Wrong image target.');
+  check(metadata.version?.board === 'zte_zx279133-sr1010-max', 'Wrong image board.');
+}
+export function verifyPartitionSizes(entries) {
+  const kernel = entries.filter(e => /^sysupgrade-[^/]+\/kernel$/.test(e.name));
+  const root = entries.filter(e => /^sysupgrade-[^/]+\/root$/.test(e.name));
+  check(kernel.length === 1 && root.length === 1, 'Expected one sysupgrade kernel and rootfs.');
+  check(kernel[0].size > 0 && kernel[0].size <= 16 * 1024 ** 2, 'Kernel exceeds the SR1010 Max 16 MiB slot.');
+  check(root[0].size > 0 && root[0].size <= 106 * 1024 ** 2, 'Rootfs exceeds the SR1010 Max UBI partition.');
+  return { kernel_bytes: kernel[0].size, kernel_limit_bytes: 16 * 1024 ** 2,
+    rootfs_bytes: root[0].size, rootfs_limit_bytes: 106 * 1024 ** 2 };
+}
+export function readTarEntries(file) {
+  const fd = fs.openSync(file, 'r');
+  const entries = [];
+  try {
+    let offset = 0;
+    const header = Buffer.alloc(512);
+    while (fs.readSync(fd, header, 0, 512, offset) === 512) {
+      if (header.every(b => b === 0)) return entries;
+      const field = (start, end) => header.subarray(start, end).toString('utf8').replace(/\0.*$/s, '').trim();
+      const prefix = field(345, 500); const name = (prefix ? prefix + '/' : '') + field(0, 100);
+      check(name && !name.startsWith('/') && !name.split('/').includes('..'), 'Unsafe tar member.');
+      const sizeText = field(124, 136);
+      check(/^[0-7]+$/.test(sizeText), 'Unsupported tar size.');
+      const size = parseInt(sizeText, 8); check(Number.isSafeInteger(size), 'Invalid tar size.');
+      const storedChecksum = parseInt(field(148, 156), 8);
+      const computedChecksum = [...header].reduce((sum, b, i) => sum + (i >= 148 && i < 156 ? 32 : b), 0);
+      check(storedChecksum === computedChecksum, 'Invalid tar header checksum.');
+      const type = field(156, 157);
+      check(['', '0', '5'].includes(type), 'Unexpected sysupgrade tar member type.');
+      entries.push({ name, size, type });
+      offset += 512 + Math.ceil(size / 512) * 512;
+    }
+    throw new Error('Truncated sysupgrade archive.');
+  } finally { fs.closeSync(fd); }
+}
+export function requireManifest(manifest, packages) {
+  const present = new Set(manifest.split(/\r?\n/).filter(Boolean).map(s => s.split(/\s+/)[0]));
+  for (const p of packages) check(present.has(p), `Requested package missing from firmware manifest: ${p}`);
+}
+const sha256 = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+const writeJson = (file, value) => fs.writeFileSync(file, JSON.stringify(value, null, 2) + '\n');
+function main(phase) {
+  const workspace = process.env.GITHUB_WORKSPACE;
+  check(workspace && process.env.RUNNER_TEMP, 'Run this helper inside the cloud workflow.');
+  const record = path.join(workspace, 'build-record'); fs.mkdirSync(record, { recursive: true });
+  const source = path.join(process.env.RUNNER_TEMP, 'zwrt-source');
+  const planFile = path.join(record, 'selection.json');
+  if (phase === 'plan') {
+    const plan = makePlan(JSON.parse(process.env.INPUTS_JSON || '{}'));
+    writeJson(planFile, plan); fs.writeFileSync(path.join(record, 'config.seed'), seedConfig(plan));
+    fs.writeFileSync(path.join(record, 'selected-packages.txt'), plan.packages.join('\n') + '\n');
+    writeJson(path.join(record, 'build-provenance.json'), { started_at: new Date().toISOString(),
+      official_repository: 'fxfall/ZWRT', source_commit: process.env.SOURCE_SHA,
+      workflow_commit: process.env.GITHUB_SHA, run_url: `https://github.com/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`,
+      selection: plan });
+    console.log(JSON.stringify(plan)); return;
+  }
+  if (phase === 'feed-locks' || phase === 'verify-feeds') {
+    const locks = feedLocks(fs.readFileSync(path.join(source, 'feeds.conf.default'), 'utf8'));
+    if (phase === 'verify-feeds') for (const feed of locks) {
+      const actual = execFileSync('git', ['-C', path.join(source, 'feeds', feed.name), 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+      check(actual === feed.sha, `Feed revision mismatch: ${feed.name}`);
+    }
+    writeJson(path.join(record, 'feeds-locked.json'), locks); return;
+  }
+  const plan = JSON.parse(fs.readFileSync(planFile, 'utf8'));
+  if (phase === 'verify-config') {
+    verifyConfig(fs.readFileSync(path.join(source, '.config'), 'utf8'), plan); return;
+  }
+  check(phase === 'verify-images', 'Unknown phase.');
+  const target = path.join(source, 'bin/targets/zte/zx279133');
+  const names = fs.readdirSync(target);
+  const imageName = `immortalwrt-zte-zx279133-${DEVICE}-squashfs-sysupgrade.bin`;
+  const image = path.join(target, imageName);
+  const metadata = JSON.parse(fs.readFileSync(path.join(record, 'image-metadata.json'), 'utf8'));
+  verifyMetadata(metadata);
+  const sizes = verifyPartitionSizes(readTarEntries(image));
+  const manifestName = names.find(n => n.includes(DEVICE) && n.endsWith('.manifest'));
+  check(manifestName, 'Device package manifest is missing.');
+  requireManifest(fs.readFileSync(path.join(target, manifestName), 'utf8'), [...REQUIRED, ...plan.packages]);
+  const manifestHashes = fs.readFileSync(path.join(target, 'sha256sums'), 'utf8');
+  const selectedImages = names.filter(n => n === imageName || (plan.initramfs && n.includes(DEVICE) && /initramfs.*\.itb$/.test(n)));
+  check(!plan.initramfs || selectedImages.some(n => n !== imageName), 'Requested initramfs image is missing.');
+  const hashes = selectedImages.map(name => {
+    const hash = sha256(path.join(target, name));
+    check(manifestHashes.split(/\r?\n/).some(line => line.slice(0, 64) === hash && line.slice(64).trim().replace(/^\*/, '') === name), `Build checksum mismatch: ${name}`);
+    return { name, sha256: hash, bytes: fs.statSync(path.join(target, name)).size };
+  });
+  const out = path.join(workspace, 'firmware'); fs.mkdirSync(out, { recursive: true });
+  for (const item of hashes) fs.copyFileSync(path.join(target, item.name), path.join(out, item.name));
+  fs.writeFileSync(path.join(out, 'SHA256SUMS'), hashes.map(h => `${h.sha256}  ${h.name}`).join('\n') + '\n');
+  for (const n of [manifestName, 'profiles.json', 'version.buildinfo', 'feeds.buildinfo', 'config.buildinfo'])
+    if (fs.existsSync(path.join(target, n))) fs.copyFileSync(path.join(target, n), path.join(record, n));
+  const result = { passed: true, source_commit: process.env.SOURCE_SHA, device: DEVICE, metadata, sizes, images: hashes,
+    selected_packages_verified: plan.packages, local_patches_applied: false, device_boot_tested: false };
+  writeJson(path.join(record, 'image-verification.json'), result);
+  for (const n of ['image-verification.json', 'build-provenance.json', 'selection.json']) fs.copyFileSync(path.join(record, n), path.join(out, n));
+  console.log(JSON.stringify(result, null, 2));
+}
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  try { main(process.argv[2]); } catch (error) { console.error(error.message); process.exitCode = 1; }
+}
