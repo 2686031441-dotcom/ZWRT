@@ -3,6 +3,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
+import { inspectSysupgrade, verifyBuildConsistency, verifyFit } from './image-integrity.mjs';
 
 export const FEATURES = {
   prism: ['luci-app-prism'], mwan3: ['luci-app-mwan3'], upnp: ['luci-app-upnp'],
@@ -134,15 +136,24 @@ function main(phase) {
   const metadata = JSON.parse(fs.readFileSync(path.join(record, 'image-metadata.json'), 'utf8'));
   verifyMetadata(metadata);
   const sizes = verifyPartitionSizes(readTarEntries(image));
+  const integrity = inspectSysupgrade(image);
+  check(isDeepStrictEqual(integrity.metadata, metadata), 'Embedded metadata differs from fwtool output.');
   const manifestName = names.find(n => n.includes(DEVICE) && n.endsWith('.manifest'));
   check(manifestName, 'Device package manifest is missing.');
-  requireManifest(fs.readFileSync(path.join(target, manifestName), 'utf8'), [...REQUIRED, ...plan.packages]);
+  const manifest = fs.readFileSync(path.join(target, manifestName), 'utf8');
+  requireManifest(manifest, [...REQUIRED, ...plan.packages]);
+  const profiles = JSON.parse(fs.readFileSync(path.join(target, 'profiles.json'), 'utf8'));
+  const consistency = verifyBuildConsistency(profiles, manifest, fs.readFileSync(path.join(source, '.config'), 'utf8'), metadata, process.env.SOURCE_SHA);
+  const initramfsChecks = [];
   const manifestHashes = fs.readFileSync(path.join(target, 'sha256sums'), 'utf8');
   const selectedImages = names.filter(n => n === imageName || (plan.initramfs && n.includes(DEVICE) && /initramfs.*\.itb$/.test(n)));
   check(!plan.initramfs || selectedImages.some(n => n !== imageName), 'Requested initramfs image is missing.');
   const hashes = selectedImages.map(name => {
     const hash = sha256(path.join(target, name));
     check(manifestHashes.split(/\r?\n/).some(line => line.slice(0, 64) === hash && line.slice(64).trim().replace(/^\*/, '') === name), `Build checksum mismatch: ${name}`);
+    const declared = profiles.profiles?.[DEVICE]?.images?.find(i => i.name === name);
+    check(declared?.sha256 === hash && declared.size === fs.statSync(path.join(target, name)).size, `Profile image checksum/size mismatch: ${name}`);
+    if (name !== imageName) initramfsChecks.push({ name, fit: verifyFit(fs.readFileSync(path.join(target, name))) });
     return { name, sha256: hash, bytes: fs.statSync(path.join(target, name)).size };
   });
   const out = path.join(workspace, 'firmware'); fs.mkdirSync(out, { recursive: true });
@@ -151,7 +162,10 @@ function main(phase) {
   for (const n of [manifestName, 'profiles.json', 'version.buildinfo', 'feeds.buildinfo', 'config.buildinfo'])
     if (fs.existsSync(path.join(target, n))) fs.copyFileSync(path.join(target, n), path.join(record, n));
   const result = { passed: true, source_commit: process.env.SOURCE_SHA, device: DEVICE, metadata, sizes, images: hashes,
-    selected_packages_verified: plan.packages, local_patches_applied: false, device_boot_tested: false };
+    selected_packages_verified: plan.packages, local_patches_applied: false, device_boot_tested: false,
+    offline_integrity: integrity, package_consistency: consistency, initramfs_integrity: initramfsChecks,
+    compatibility_scope: { offline_structure_and_consistency: 'passed', router_sysupgrade_test: 'not_run',
+      device_boot: 'not_tested', network_ports: 'not_tested', prism_runtime: 'not_tested', npu_hit: 'not_tested' } };
   writeJson(path.join(record, 'image-verification.json'), result);
   for (const n of ['image-verification.json', 'build-provenance.json', 'selection.json']) fs.copyFileSync(path.join(record, n), path.join(out, n));
   console.log(JSON.stringify(result, null, 2));

@@ -49,7 +49,7 @@ test('Read sysupgrade tar headers and reject a corrupted checksum', () => {
     assert.equal(readTarEntries(file)[0].size, 1);
     header[0] ^= 1; fs.writeFileSync(file, Buffer.concat([header, Buffer.alloc(512), Buffer.alloc(1024)]));
     assert.throws(() => readTarEntries(file));
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { const file = path.join(dir, 'image.bin'); if (fs.existsSync(file)) fs.unlinkSync(file); fs.rmdirSync(dir); }
 });
 test('Reject a package missing from the actual firmware manifest', () => {
   requireManifest('luci-app-prism - 1.0.0-r17\n', ['luci-app-prism']);

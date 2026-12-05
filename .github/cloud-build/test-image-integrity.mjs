@@ -1,0 +1,140 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { crc32, rawCrc32, readFwtoolMetadata, parseTar, parseFdt, verifyDeviceTree,
+  verifyFit, verifyZteKernel, verifySquashfs, inspectSysupgrade, verifyBuildConsistency } from './image-integrity.mjs';
+
+const string = text => Buffer.from(text + '\0');
+const u32 = n => { const b = Buffer.alloc(4); b.writeUInt32BE(n); return b; };
+const padded = bytes => Buffer.concat([bytes, Buffer.alloc((4 - bytes.length % 4) % 4)]);
+const board = 'zte_zx279133-sr1010-max';
+const metadata = () => ({ metadata_version: '1.1', compat_version: '1.0', supported_devices: ['zte,zx279133-sr1010-max'],
+  version: { target: 'zte/zx279133', board, revision: 'r0-abcdef0' } });
+function withFooter(payload, info = metadata()) {
+  const data = Buffer.concat([Buffer.alloc(8), Buffer.from(JSON.stringify(info))]);
+  const prefix = Buffer.concat([payload, data]), tail = Buffer.alloc(16);
+  tail.write('FWx0'); tail.writeUInt32BE(rawCrc32(prefix), 4); tail[8] = 1; tail.writeUInt32BE(data.length + 16, 12);
+  return Buffer.concat([prefix, tail]);
+}
+function fdt(root) {
+  const nameOffsets = new Map(), names = [], chunks = []; let nameLength = 0;
+  function node([name, properties, children]) {
+    chunks.push(u32(1), padded(string(name)));
+    for (const [key, value] of Object.entries(properties)) {
+      if (!nameOffsets.has(key)) { nameOffsets.set(key, nameLength); const b = string(key); names.push(b); nameLength += b.length; }
+      chunks.push(u32(3), u32(value.length), u32(nameOffsets.get(key)), padded(value));
+    }
+    for (const child of children) node(child);
+    chunks.push(u32(2));
+  }
+  node(root); chunks.push(u32(9));
+  const structure = Buffer.concat(chunks), stringTable = Buffer.concat(names), header = Buffer.alloc(40);
+  [0xd00dfeed, 56 + structure.length + stringTable.length, 56, 56 + structure.length, 40, 17, 16, 0, stringTable.length, structure.length].forEach((n, i) => header.writeUInt32BE(n, i * 4));
+  return Buffer.concat([header, Buffer.alloc(16), structure, stringTable]);
+}
+function deviceTree(compatible = 'zte,zx279133-sr1010-max', ubiOffset = 0x1600000) {
+  return fdt(['', { compatible: string(compatible), model: string('SR1010 Max test fixture') }, [
+    ['flash', {}, [['partitions', { '#address-cells': u32(1), '#size-cells': u32(1) }, [
+      ['partition@600000', { label: string('kernel'), reg: Buffer.concat([u32(0x600000), u32(16 * 1024 ** 2)]) }, []],
+      ['partition@1600000', { label: string('ubi'), reg: Buffer.concat([u32(ubiOffset), u32(106 * 1024 ** 2)]) }, []],
+    ]]]],
+  ]]);
+}
+function fit({ arch = 'arm64', tree = deviceTree(), defaultName = 'config-1', badHash = false } = {}) {
+  const kernel = Buffer.from('test-kernel-image');
+  const hash = data => ['hash-1', { algo: string('sha256'), value: badHash ? Buffer.alloc(32) : crypto.createHash('sha256').update(data).digest() }, []];
+  return fdt(['', {}, [
+    ['images', {}, [
+      ['kernel-1', { data: kernel, type: string('kernel'), arch: string(arch), compression: string('none') }, [hash(kernel)]],
+      ['fdt-1', { data: tree, type: string('flat_dt'), arch: string('arm64'), compression: string('none') }, [hash(tree)]],
+    ]],
+    ['configurations', { default: string(defaultName) }, [['config-1', { kernel: string('kernel-1'), fdt: string('fdt-1') }, []]]],
+  ]]);
+}
+function wrappedKernel(inner = fit(), bootUpdate = 0) {
+  const paddedFit = Buffer.concat([inner, Buffer.alloc((16 - inner.length % 16) % 16, 255)]);
+  const cipher = crypto.createCipheriv('aes-128-ecb', Buffer.from('SR101038c09ffb98'), null); cipher.setAutoPadding(false);
+  const encrypted = Buffer.concat([cipher.update(paddedFit), cipher.final()]);
+  const marker = Buffer.concat([Buffer.from('33333333cccccccc88888888dddddddd', 'hex'), Buffer.alloc(16, 255)]);
+  let body = Buffer.concat([Buffer.alloc(0x180000), marker, encrypted]);
+  body = Buffer.concat([body, Buffer.alloc((0x20000 - body.length % 0x20000) % 0x20000, 255)]);
+  const header = Buffer.alloc(512), number = (offset, n) => header.writeUInt32LE(n, offset);
+  Buffer.from('333333336666666699999999cccccccc', 'hex').copy(header, 0xf4);
+  number(0x30, body.length); number(0x34, encrypted.length); number(0x38, 0x214 + 0x180000 + 32);
+  number(0x3c, crc32(encrypted)); number(0x8c, bootUpdate); number(0x98, crc32(body.subarray(0, 0x180000)));
+  number(0xa4, crc32(header.subarray(0, 0xa4))); number(0x1fc, crc32(header.subarray(0, 0x1fc)));
+  return Buffer.concat([Buffer.from('999999994444444455555555aaaaaaaa', 'hex'), Buffer.alloc(4), header, body]);
+}
+function squashfs() {
+  const data = Buffer.alloc(4096); data.write('hsqs'); data.writeUInt32LE(4096, 12); data.writeUInt16LE(4, 20);
+  data.writeUInt16LE(4, 28); data.writeBigUInt64LE(512n, 40);
+  for (const offset of [48, 56, 64, 72, 80, 88]) data.writeBigUInt64LE(128n, offset);
+  return data;
+}
+function tar(members) {
+  const chunks = [];
+  for (const [name, data] of members) {
+    const header = Buffer.alloc(512); header.write(name); header.write(data.length.toString(8).padStart(11, '0') + '\0', 124);
+    header.fill(32, 148, 156); header.write('0', 156); header.write('ustar\0', 257);
+    header.write([...header].reduce((n, b) => n + b, 0).toString(8).padStart(6, '0') + '\0 ', 148);
+    chunks.push(header, data, Buffer.alloc((512 - data.length % 512) % 512));
+  }
+  return Buffer.concat([...chunks, Buffer.alloc(1024)]);
+}
+
+test('CRC matches the standard published test vector', () => assert.equal(crc32(Buffer.from('123456789')), 0xcbf43926));
+test('fwtool validates embedded metadata and rejects corruption or a different target', () => {
+  const image = withFooter(Buffer.alloc(1024)); assert.equal(readFwtoolMetadata(image).metadata.version.board, board);
+  const bad = Buffer.from(image); bad[17] ^= 1; assert.throws(() => readFwtoolMetadata(bad), /CRC/);
+  assert.throws(() => readFwtoolMetadata(withFooter(Buffer.alloc(1024), { ...metadata(), supported_devices: ['other-board'] })), /device/);
+});
+test('tar checks complete payloads, duplicate names, traversal and both end blocks', () => {
+  const bytes = tar([['file', Buffer.from('hello')]]); assert.equal(parseTar(bytes, bytes.length)[0].size, 5);
+  assert.throws(() => parseTar(bytes.subarray(0, -512), bytes.length - 512), /terminator/);
+  const duplicate = tar([['file', Buffer.alloc(1)], ['file', Buffer.alloc(1)]]); assert.throws(() => parseTar(duplicate, duplicate.length), /duplicate/);
+  const traversal = tar([['../file', Buffer.alloc(1)]]); assert.throws(() => parseTar(traversal, traversal.length), /Unsafe/);
+});
+test('FDT validates board and the actual flash partition addresses', () => {
+  assert.equal(verifyDeviceTree(deviceTree()).partitions.kernel.size, 16 * 1024 ** 2);
+  assert.throws(() => verifyDeviceTree(deviceTree('zte,another-board')), /different board/);
+  assert.throws(() => verifyDeviceTree(deviceTree(undefined, 0x1500000)), /UBI partition/);
+  const bad = deviceTree(); bad.writeUInt32BE(bad.length + 1, 4); assert.throws(() => parseFdt(bad), /bounds/);
+});
+test('FIT checks selected configuration, hashes and ARM64 kernel', () => {
+  assert.equal(verifyFit(fit()).images.length, 2);
+  assert.throws(() => verifyFit(fit({ badHash: true })), /hash mismatch/);
+  assert.throws(() => verifyFit(fit({ arch: 'arm' })), /ARM64/);
+  assert.throws(() => verifyFit(fit({ defaultName: 'missing' })), /does not exist/);
+});
+test('ZTE kernel wrapper checks header/body CRCs, decrypts FIT and blocks bootloader writes', () => {
+  assert.equal(verifyZteKernel(wrappedKernel()).fit.default_configuration, 'config-1');
+  const bad = wrappedKernel(); bad[0x214 + 20] ^= 1; assert.throws(() => verifyZteKernel(bad), /loader CRC/);
+  assert.throws(() => verifyZteKernel(wrappedKernel(fit(), 1)), /bootloader update/);
+});
+test('SquashFS detects wrong magic and truncated filesystem data', () => {
+  assert.equal(verifySquashfs(squashfs()).major, 4);
+  const bad = squashfs(); bad.writeBigUInt64LE(8192n, 40); assert.throws(() => verifySquashfs(bad), /truncated/);
+  const wrong = squashfs(); wrong[0] = 0; assert.throws(() => verifySquashfs(wrong), /Invalid/);
+});
+test('Kernel ABI and module versions must agree with profiles and manifest', () => {
+  const profiles = { target: 'zte/zx279133', arch_packages: 'aarch64_cortex-a53', profiles: { 'zte_zxslc-sr1010-max': { supported_devices: ['zte,zx279133-sr1010-max'] } },
+    linux_kernel: { version: '7.3.7', release: '1', vermagic: 'a'.repeat(32) } };
+  const manifest = `kernel - 7.3.7~${'a'.repeat(32)}-r1\nkmod-npu-tun - 7.3.7-r1\n`;
+  const config = 'CONFIG_ARCH="aarch64"\nCONFIG_CPU_TYPE="cortex-a53"\n';
+  verifyBuildConsistency(profiles, manifest, config, metadata(), 'abcdef0' + '0'.repeat(33));
+  assert.throws(() => verifyBuildConsistency(profiles, manifest.replace('~aaaa', '~bbbb'), config, metadata(), 'abcdef0' + '0'.repeat(33)), /Kernel ABI/);
+  assert.throws(() => verifyBuildConsistency(profiles, manifest.replace('kmod-npu-tun - 7.3.7', 'kmod-npu-tun - 6.6.1'), config, metadata(), 'abcdef0' + '0'.repeat(33)), /module version/);
+});
+test('Complete sysupgrade structure passes, but a different CONTROL board fails', () => {
+  const members = [['CONTROL', Buffer.from(`BOARD=${board}\n`)], ['kernel', wrappedKernel()], ['root', squashfs()]];
+  const make = list => withFooter(tar(list.map(([name, data]) => [`sysupgrade-${board}/${name}`, data])));
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'zwrt-image-test-')), file = path.join(directory, 'image.bin');
+  try {
+    fs.writeFileSync(file, make(members)); assert.equal(inspectSysupgrade(file).kernel.fit.images.length, 2);
+    fs.writeFileSync(file, make([['CONTROL', Buffer.from('BOARD=another\n')], ...members.slice(1)]));
+    assert.throws(() => inspectSysupgrade(file), /CONTROL board/);
+  } finally { if (fs.existsSync(file)) fs.unlinkSync(file); fs.rmdirSync(directory); }
+});

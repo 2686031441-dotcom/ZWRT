@@ -74,7 +74,7 @@ jobs:
       - name: Check scripts and selection/image validation
         run: |
           bash -n .github/cloud-build/build.sh .github/cloud-build/sync-upstream.sh
-          node --test .github/cloud-build/test-build.mjs
+          node --test .github/cloud-build/test-build.mjs .github/cloud-build/test-image-integrity.mjs
 
   sync:
     name: Sync upstream and freeze source revision
@@ -130,7 +130,7 @@ jobs:
         run: bash .github/cloud-build/build.sh download
       - name: Compile firmware
         run: bash .github/cloud-build/build.sh compile
-      - name: Verify model, image metadata, limits and checksums
+      - name: Verify image integrity, device tree, partitions and package ABI
         run: bash .github/cloud-build/build.sh collect
       - name: Save diagnostics even after failure
         if: always()
