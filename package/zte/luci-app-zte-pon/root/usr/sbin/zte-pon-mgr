@@ -286,11 +286,85 @@ sync_factory_defaults() {
 	fi
 }
 
+migrate_legacy_pon_mac() {
+	local pon_dev="$1" raw_mac="" hex="" norm_mac="" sec pon_sec="" pon_cur="" new_sec changed=0
+
+	raw_mac="$(uci -q get pon.main.macaddr 2>/dev/null || uci -q get pon.main.pon_mac 2>/dev/null || true)"
+	[ -n "$raw_mac" ] || return 1
+
+	raw_mac="$(printf '%s' "$raw_mac" | tr -d ' \t\r\n')"
+	case "$raw_mac" in
+		??:??:??:??:??:??) norm_mac="$(printf '%s' "$raw_mac" | tr 'a-f' 'A-F')" ;;
+		??-??-??-??-??-??) norm_mac="$(printf '%s' "$raw_mac" | tr '-' ':' | tr 'a-f' 'A-F')" ;;
+		????????????)
+			case "$raw_mac" in *[!0-9a-fA-F]*) norm_mac="" ;;
+			*)
+				hex="$(printf '%s' "$raw_mac" | tr 'a-f' 'A-F')"
+				norm_mac="${hex%??????????}:$(printf '%s' "$hex" | cut -c3-4):$(printf '%s' "$hex" | cut -c5-6):$(printf '%s' "$hex" | cut -c7-8):$(printf '%s' "$hex" | cut -c9-10):${hex#??????????}"
+				;;
+			esac
+			;;
+	esac
+
+	if [ -f /etc/config/network ] && [ -n "$norm_mac" ]; then
+		case "$norm_mac" in
+			00:00:00:00:00:00) ;;
+			?[02468ACE]:??:??:??:??:??)
+				for sec in $(uci -q show network | sed -n 's/^\(network\.[^.=]*\)=device$/\1/p'); do
+					if [ "$(uci -q get "$sec.name")" = "$pon_dev" ]; then
+						pon_sec="$sec"
+						pon_cur="$(uci -q get "$sec.macaddr" || true)"
+					fi
+				done
+				if [ -z "$pon_sec" ]; then
+					new_sec="$(uci -q add network device)"
+					if [ -n "$new_sec" ]; then
+						uci -q set "network.$new_sec.name=$pon_dev"
+						uci -q set "network.$new_sec.macaddr=$norm_mac"
+						uci -q commit network
+						changed=1
+					fi
+				elif [ -z "$pon_cur" ]; then
+					uci -q set "$pon_sec.macaddr=$norm_mac"
+					uci -q commit network
+					changed=1
+				fi
+				;;
+		esac
+	fi
+
+	uci -q delete pon.main.macaddr 2>/dev/null || true
+	uci -q delete pon.main.pon_mac 2>/dev/null || true
+	uci -q commit pon 2>/dev/null || true
+	[ "$changed" -eq 1 ]
+}
+
+normalize_pon_mode_name() {
+	case "$(printf '%s' "${1:-}" | tr 'A-Z' 'a-z')" in
+		0|epon|epon-1g|1gepon) printf 'epon' ;;
+		1|10gepon|10gepon_asym|10gepon-asym|xepon) printf '10gepon_asym' ;;
+		4|10gepon_sym|10gepon-sym) printf '10gepon_sym' ;;
+		6|gpon) printf 'gpon' ;;
+		8|xgspon|xgs-pon) printf 'xgspon' ;;
+		7|xgpon|xg-pon|*) printf 'xgpon' ;;
+	esac
+}
+
+driver_current_pon_mode() {
+	local raw=""
+	[ -x /usr/sbin/zte-ponctl ] || return 0
+	raw="$(/usr/sbin/zte-ponctl status --json 2>/dev/null | sed -n 's/.*"driver":{[^}]*"mode":"\([^"]*\)".*/\1/p' | head -n 1 || true)"
+	[ -n "$raw" ] && normalize_pon_mode_name "$raw"
+}
+
 apply_pon() {
 	local action="$1" force_reinit="$2" enabled auto_cal pon_dev=""
+	local old_mac="" new_mac="" net_migrated=0
+	local want_mode="" drv_mode="" mode_switch=0
 
 	has_pon_hardware || return 0
 	acquire_mgr_lock
+	sync 2>/dev/null || true
 
 	# Warm up factory cache without mutating blank UCI fields in /etc/config/pon
 	if [ ! -s "$FACTORY_CACHE" ] && [ -x /usr/sbin/zte-ponctl ]; then
@@ -300,6 +374,9 @@ apply_pon() {
 	enabled="$(uci -q get pon.main.enabled || echo 1)"
 	auto_cal="$(uci -q get pon.main.auto_calibrate || echo 1)"
 	pon_dev="$(find_pon_netdev 2>/dev/null || true)"
+	if [ -n "$pon_dev" ] && migrate_legacy_pon_mac "$pon_dev"; then
+		net_migrated=1
+	fi
 
 	if [ "$enabled" = "0" ]; then
 		[ -x /etc/init.d/zte-pond ] && /etc/init.d/zte-pond stop 2>/dev/null || true
@@ -310,7 +387,20 @@ apply_pon() {
 
 	wait_for_driver || fail "/dev/zte-pon is not available"
 	pon_dev="$(find_pon_netdev 2>/dev/null || true)"
-	[ -n "$pon_dev" ] && ip link set dev "$pon_dev" up 2>/dev/null || true
+	if [ -n "$pon_dev" ] && migrate_legacy_pon_mac "$pon_dev"; then
+		net_migrated=1
+	fi
+	if [ -n "$pon_dev" ] && [ -r "/sys/class/net/$pon_dev/address" ]; then
+		old_mac="$(cat "/sys/class/net/$pon_dev/address" 2>/dev/null || true)"
+	fi
+
+	want_mode="$(normalize_pon_mode_name "$(uci -q get pon.main.mode || echo xgpon)")"
+	drv_mode="$(driver_current_pon_mode || true)"
+	if [ "$force_reinit" = "1" ] || { [ -n "$drv_mode" ] && [ "$drv_mode" != "$want_mode" ]; }; then
+		mode_switch=1
+		[ -x /etc/init.d/zte-pond ] && /etc/init.d/zte-pond stop 2>/dev/null || true
+		[ -n "$pon_dev" ] && ip link set dev "$pon_dev" down 2>/dev/null || true
+	fi
 
 	if [ "$auto_cal" = "1" ] && [ -x /usr/sbin/zte-pon-calibrate ]; then
 		if [ ! -s "$CALIB_STATE" ]; then
@@ -336,8 +426,18 @@ apply_pon() {
 		/usr/sbin/zte-ponctl apply
 	fi
 
+	[ -n "$pon_dev" ] && ip link set dev "$pon_dev" up 2>/dev/null || true
+
+	if [ -n "$pon_dev" ] && [ -r "/sys/class/net/$pon_dev/address" ]; then
+		new_mac="$(cat "/sys/class/net/$pon_dev/address" 2>/dev/null || true)"
+	fi
+	if [ "$net_migrated" -eq 1 ] || \
+	   { [ -n "$old_mac" ] && [ -n "$new_mac" ] && [ "$old_mac" != "$new_mac" ]; }; then
+		ubus call network reload >/dev/null 2>&1 || true
+	fi
+
 	if [ -x /etc/init.d/zte-pond ]; then
-		if pgrep -f '/usr/sbin/zte-pond' >/dev/null 2>&1; then
+		if [ "$mode_switch" = "0" ] && pgrep -f '/usr/sbin/zte-pond' >/dev/null 2>&1; then
 			/etc/init.d/zte-pond reload >/dev/null 2>&1 || true
 		else
 			/etc/init.d/zte-pond start >/dev/null 2>&1 || true
@@ -2800,6 +2900,9 @@ case "$cmd" in
 	gemport|datapath)
 		exec /usr/sbin/zte-ponctl datapath
 		;;
+	mib|mib-dump)
+		exec /usr/sbin/zte-ponctl mib-dump
+		;;
 	l2br)
 		exec /usr/sbin/zte-ponctl l2br
 		;;
@@ -2822,7 +2925,7 @@ case "$cmd" in
 		cmd_unbind_bridge "$@"
 		;;
 	*)
-		echo "Usage: zte-pon-mgr {boot|apply|reinit|stop|register|calibrate|sync-factory|backup-param|backup-calib|collect-debug|capture-omci|capture-omci-json|hw-regs|events|status-json|l2br|l2br-json|bind-context|bind-wan|bind-iptv|bind-bridge|unbind-bridge|factory|ddm|datapath|status}" >&2
+		echo "Usage: zte-pon-mgr {boot|apply|reinit|stop|register|calibrate|sync-factory|backup-param|backup-calib|collect-debug|capture-omci|capture-omci-json|hw-regs|events|status-json|l2br|l2br-json|bind-context|bind-wan|bind-iptv|bind-bridge|unbind-bridge|factory|ddm|datapath|mib|status}" >&2
 		exit 1
 		;;
 esac
