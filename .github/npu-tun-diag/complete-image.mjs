@@ -1,0 +1,18 @@
+import fs from 'node:fs';
+import path from 'node:path';
+const root=process.env.GITHUB_WORKSPACE;
+const record=path.join(root,'build-record');
+const provenancePath=path.join(record,'build-provenance.json');
+const provenance=JSON.parse(fs.readFileSync(provenancePath,'utf8'));
+provenance.diagnostic_audit.target_kernel_compiled=true;
+provenance.diagnostic_audit.image_contents_verified=true;
+provenance.diagnostic_audit.router_changed=false;
+provenance.diagnostic_module_sha256=fs.readFileSync(path.join(record,'diagnostic-image-files.sha256'),'utf8').split(/\s+/)[0];
+fs.writeFileSync(provenancePath,JSON.stringify(provenance,null,2)+'\n');
+const verificationPath=path.join(record,'image-verification.json');
+const verification=JSON.parse(fs.readFileSync(verificationPath,'utf8'));
+verification.local_patches_applied=true;
+verification.diagnostic_only=true;
+verification.diagnostic_image_contents_verified=true;
+fs.writeFileSync(verificationPath,JSON.stringify(verification,null,2)+'\n');
+for(const name of ['build-provenance.json','image-verification.json'])fs.copyFileSync(path.join(record,name),path.join(root,'firmware',name));

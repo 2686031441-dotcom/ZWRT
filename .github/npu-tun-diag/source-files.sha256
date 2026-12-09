@@ -1,0 +1,4 @@
+672b89d10b5f68cedc82fe1caf97bef4c4a596ca70d72e5572cdc2748e125af8  target/linux/zte/patches-7.3/406-net-zx279133-direct-multiport-wan.patch
+2df3d2611fa87af4515a37781b1f3e18d306264aa98f1a784b3225af53e09eb3  files/usr/libexec/prism/prism-ctl
+15d91d522ae829ca8e3994f503bbb9adaf700aa11e3e629b8cf08a77f50ef3c5  files/etc/zte/npu-tun-diagnostic.json
+1206c3a78eadcefec587c919ae5e987153b25711bca07f0c6bd1c1af48609224  files/usr/share/zte/npu-tun-diag-counters.json

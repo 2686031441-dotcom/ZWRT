@@ -1,0 +1,285 @@
+{
+  "cookie": "PRISM-TUN-DIAG-V1",
+  "count": 42,
+  "counters": [
+    {
+      "index": 0,
+      "name": "probe_rx"
+    },
+    {
+      "index": 1,
+      "name": "skip_no_context"
+    },
+    {
+      "index": 2,
+      "name": "skip_no_replacement"
+    },
+    {
+      "index": 3,
+      "name": "skip_xdp_already_ran"
+    },
+    {
+      "index": 4,
+      "name": "try_enter"
+    },
+    {
+      "index": 5,
+      "name": "branch_00",
+      "terminal": "return false;",
+      "original_line": 25,
+      "context": "_start, *l3_ptr;\n\tstruct xdp_frame *xdpf;\n\tstruct xdp_buff xdp;\n\tunsigned int l3_offset, avail_len, ip_len, payload_len;\n\tint headroom;\n\tu16 meta0_hi;\n\tbool is_v6, csum_valid = false, route_hit = false;\n\tbool has_tun_hint = !!(meta3 & ZX279133_PPU_META3_TUN_HINT);\n\n\tif (likely(!(meta3 & hint_mask)) || unlikely(!ctx->dev_count))\n\t\treturn false;"
+    },
+    {
+      "index": 6,
+      "name": "branch_01",
+      "terminal": "return false;",
+      "original_line": 35,
+      "context": "x->dev_count))\n\t\treturn false;\n\n\tif (eth->multi_port_mode) {\n\t\tu8 source_port = (word1 >> 16) & 0x3f;\n\t\tu16 eth_proto;\n\n\t\tif ((source_port == 0) || source_port >= 32 ||\n\t\t    !(ctx->lan_port_mask & BIT(source_port)) ||\n\t\t    zx279133_is_pon_hw_port(eth, source_port) ||\n\t\t    (READ_ONCE(eth->multi_wan_ports) & BIT(source_port)))\n\t\t\treturn false;"
+    },
+    {
+      "index": 7,
+      "name": "branch_02",
+      "terminal": "return false;",
+      "original_line": 48,
+      "context": "ys_ports[0].ndev;\n\t\telse if (source_port == 3)\n\t\t\trx_ndev = eth->phys_ports[1].ndev;\n\t\telse if (source_port == 2)\n\t\t\trx_ndev = eth->phys_ports[2].ndev;\n\t\telse if (source_port == 1)\n\t\t\trx_ndev = eth->phys_ports[3].ndev;\n\t\tif (!rx_ndev || rx_ndev == READ_ONCE(eth->pon_ndev) ||\n\t\t    !netif_running(rx_ndev) || len < ETH_HLEN + 28)\n\t\t\treturn false;"
+    },
+    {
+      "index": 8,
+      "name": "branch_03",
+      "terminal": "return false;",
+      "original_line": 55,
+      "context": "\t\t\trx_ndev = eth->phys_ports[3].ndev;\n\t\tif (!rx_ndev || rx_ndev == READ_ONCE(eth->pon_ndev) ||\n\t\t    !netif_running(rx_ndev) || len < ETH_HLEN + 28)\n\t\t\treturn false;\n\t\teth_proto = get_unaligned_be16((const u8 *)data + 12);\n\t\tif (eth_proto == ETH_P_IP)\n\t\t\tis_v6 = false;\n\t\telse if (eth_proto == ETH_P_IPV6)\n\t\t\tis_v6 = true;\n\t\telse\n\t\t\treturn false;"
+    },
+    {
+      "index": 9,
+      "name": "branch_04",
+      "terminal": "return false;",
+      "original_line": 68,
+      "context": "= ZX279133_LAN_RX_QUEUE_COUNT || !vport ||\n\t\t    !(ctx->dsa_vport_mask &\n\t\t      BIT(vport - ZX279133_LAN_TRANSPORT_VID_MIN)) ||\n\t\t    test_bit(vport - ZX279133_LAN_TRANSPORT_VID_MIN,\n\t\t\t     &eth->lan_wan_vports) ||\n\t\t    !READ_ONCE(eth->lan_dsa_active) || !eth->lan_ndev ||\n\t\t    !netif_running(eth->lan_ndev) || len < 10 + 28)\n\t\t\treturn false;"
+    },
+    {
+      "index": 10,
+      "name": "branch_05",
+      "terminal": "return false;",
+      "original_line": 76,
+      "context": ">lan_dsa_active) || !eth->lan_ndev ||\n\t\t    !netif_running(eth->lan_ndev) || len < 10 + 28)\n\t\t\treturn false;\n\t\trx_ndev = eth->lan_ndev;\n\t\tmeta0_hi = (u16)(le32_to_cpu(READ_ONCE(desc->metadata[0])) >> 16);\n\t\tif ((meta0_hi & 0xf000U) == 0x4000U)\n\t\t\tis_v6 = false;\n\t\telse if ((meta0_hi & 0xf000U) == 0x6000U)\n\t\t\tis_v6 = true;\n\t\telse\n\t\t\treturn false;"
+    },
+    {
+      "index": 11,
+      "name": "branch_06",
+      "terminal": "return false;",
+      "original_line": 81,
+      "context": "dev = eth->lan_ndev;\n\t\tmeta0_hi = (u16)(le32_to_cpu(READ_ONCE(desc->metadata[0])) >> 16);\n\t\tif ((meta0_hi & 0xf000U) == 0x4000U)\n\t\t\tis_v6 = false;\n\t\telse if ((meta0_hi & 0xf000U) == 0x6000U)\n\t\t\tis_v6 = true;\n\t\telse\n\t\t\treturn false;\n\t\tl3_offset = 10;\n\t}\n\n\tif (unlikely(is_multicast_ether_addr(data) || !is_valid_ether_addr(data)))\n\t\treturn false;"
+    },
+    {
+      "index": 12,
+      "name": "branch_07",
+      "terminal": "goto out_maybe_fallback;",
+      "original_line": 85,
+      "context": " ((meta0_hi & 0xf000U) == 0x6000U)\n\t\t\tis_v6 = true;\n\t\telse\n\t\t\treturn false;\n\t\tl3_offset = 10;\n\t}\n\n\tif (unlikely(is_multicast_ether_addr(data) || !is_valid_ether_addr(data)))\n\t\treturn false;\n\tif (unlikely(ctx->has_lan_gw_mac &&\n\t\t     !ether_addr_equal(data, ctx->lan_gw_mac) &&\n\t\t     !ether_addr_equal(data, rx_ndev->dev_addr)))\n\t\tgoto out_maybe_fallback;"
+    },
+    {
+      "index": 13,
+      "name": "branch_08",
+      "terminal": "goto out_maybe_fallback;",
+      "original_line": 97,
+      "context": "   !ether_addr_equal(data, rx_ndev->dev_addr)))\n\t\tgoto out_maybe_fallback;\n\n\tavail_len = len - l3_offset;\n\tl3_tail = (const u8 *)data + l3_offset + 2;\n\n\tif (!is_v6) {\n\t\t__be32 saddr_be, daddr_be;\n\t\tu16 frag, sport, dport;\n\t\tu8 ttl, proto;\n\n\t\tif (unlikely(avail_len < sizeof(struct iphdr) + 8 ||\n\t\t\t     (meta0_hi >> 8) != 0x45U))\n\t\t\tgoto out_maybe_fallback;"
+    },
+    {
+      "index": 14,
+      "name": "branch_09",
+      "terminal": "goto out_maybe_fallback;",
+      "original_line": 101,
+      "context": ";\n\n\tif (!is_v6) {\n\t\t__be32 saddr_be, daddr_be;\n\t\tu16 frag, sport, dport;\n\t\tu8 ttl, proto;\n\n\t\tif (unlikely(avail_len < sizeof(struct iphdr) + 8 ||\n\t\t\t     (meta0_hi >> 8) != 0x45U))\n\t\t\tgoto out_maybe_fallback;\n\t\tip_len = get_unaligned_be16(l3_tail);\n\t\tif (unlikely(ip_len < sizeof(struct iphdr) + 8 ||\n\t\t\t     ip_len > avail_len))\n\t\t\tgoto out_maybe_fallback;"
+    },
+    {
+      "index": 15,
+      "name": "branch_10",
+      "terminal": "goto out_maybe_fallback;",
+      "original_line": 108,
+      "context": "uct iphdr) + 8 ||\n\t\t\t     ip_len > avail_len))\n\t\t\tgoto out_maybe_fallback;\n\t\tfrag = get_unaligned_be16(l3_tail + 4);\n\t\tttl = l3_tail[6];\n\t\tproto = l3_tail[7];\n\t\tif (unlikely((frag & (IP_MF | IP_OFFSET)) || ttl <= 1 ||\n\t\t\t     (proto != IPPROTO_TCP && proto != IPPROTO_UDP &&\n\t\t\t      !(ctx->route_fib && proto == IPPROTO_ICMP))))\n\t\t\tgoto out_maybe_fallback;"
+    },
+    {
+      "index": 16,
+      "name": "branch_11",
+      "terminal": "goto out_maybe_fallback;",
+      "original_line": 118,
+      "context": "32 *)(l3_tail + 14));\n\t\tif (unlikely((ctx->lan_mask_be &&\n\t\t\t      (daddr_be & ctx->lan_mask_be) == ctx->lan_net_be) ||\n\t\t\t     ipv4_is_multicast(daddr_be) ||\n\t\t\t     ipv4_is_lbcast(daddr_be) ||\n\t\t\t     ipv4_is_loopback(daddr_be) ||\n\t\t\t     ipv4_is_linklocal_169(daddr_be) ||\n\t\t\t     zx279133_idm_tun_is_local_v4(ctx, daddr_be)))\n\t\t\tgoto out_maybe_fallback;"
+    },
+    {
+      "index": 17,
+      "name": "branch_12",
+      "terminal": "return false;",
+      "original_line": 123,
+      "context": "ddr_be) ||\n\t\t\t     ipv4_is_loopback(daddr_be) ||\n\t\t\t     ipv4_is_linklocal_169(daddr_be) ||\n\t\t\t     zx279133_idm_tun_is_local_v4(ctx, daddr_be)))\n\t\t\tgoto out_maybe_fallback;\n\t\tif (unlikely(ctx->bypass_ip_cnt &&\n\t\t\t     zx279133_idm_tun_bypass_ip4(ctx, saddr_be,\n\t\t\t\t\t\t\t daddr_be))) {\n\t\t\tu64_stats_inc(&stats->rx_tun_bypass_hits);\n\t\t\treturn false;"
+    },
+    {
+      "index": 18,
+      "name": "branch_13",
+      "terminal": "goto out_maybe_fallback;",
+      "original_line": 130,
+      "context": "allback;\n\t\tif (unlikely(ctx->bypass_ip_cnt &&\n\t\t\t     zx279133_idm_tun_bypass_ip4(ctx, saddr_be,\n\t\t\t\t\t\t\t daddr_be))) {\n\t\t\tu64_stats_inc(&stats->rx_tun_bypass_hits);\n\t\t\treturn false;\n\t\t}\n\t\tpayload_len = ip_len - sizeof(struct iphdr);\n\t\tif (proto == IPPROTO_TCP) {\n\t\t\tu8 doff;\n\n\t\t\tif (unlikely(payload_len < sizeof(struct tcphdr)))\n\t\t\t\tgoto out_maybe_fallback;"
+    },
+    {
+      "index": 19,
+      "name": "branch_14",
+      "terminal": "goto out_maybe_fallback;",
+      "original_line": 134,
+      "context": "tats->rx_tun_bypass_hits);\n\t\t\treturn false;\n\t\t}\n\t\tpayload_len = ip_len - sizeof(struct iphdr);\n\t\tif (proto == IPPROTO_TCP) {\n\t\t\tu8 doff;\n\n\t\t\tif (unlikely(payload_len < sizeof(struct tcphdr)))\n\t\t\t\tgoto out_maybe_fallback;\n\t\t\tdoff = l3_tail[18 + 12] >> 4;\n\t\t\tif (unlikely(doff < 5 ||\n\t\t\t\t     (unsigned int)doff * 4 > payload_len))\n\t\t\t\tgoto out_maybe_fallback;"
+    },
+    {
+      "index": 20,
+      "name": "branch_15",
+      "terminal": "return false;",
+      "original_line": 142,
+      "context": "signed int)doff * 4 > payload_len))\n\t\t\t\tgoto out_maybe_fallback;\n\t\t\tsport = get_unaligned_be16(l3_tail + 18);\n\t\t\tdport = get_unaligned_be16(l3_tail + 20);\n\t\t\tif (unlikely(ctx->bypass_port_cnt &&\n\t\t\t\t     zx279133_idm_tun_bypass_port(ctx, proto,\n\t\t\t\t\t\t\t\t  sport,\n\t\t\t\t\t\t\t\t  dport))) {\n\t\t\t\tu64_stats_inc(&stats->rx_tun_bypass_hits);\n\t\t\t\treturn false;"
+    },
+    {
+      "index": 21,
+      "name": "branch_16",
+      "terminal": "goto out_maybe_fallback;",
+      "original_line": 151,
+      "context": "pass_hits);\n\t\t\t\treturn false;\n\t\t\t}\n\t\t\tcsum_valid = !!(meta3 & ZX279133_PPU_META3_HASH_VALID);\n\t\t} else if (proto == IPPROTO_UDP) {\n\t\t\tu16 uh_len = get_unaligned_be16(l3_tail + 18 + 4);\n\t\t\tu16 uh_check = get_unaligned_be16(l3_tail + 18 + 6);\n\n\t\t\tif (unlikely(payload_len < sizeof(struct udphdr) ||\n\t\t\t\t     uh_len != payload_len))\n\t\t\t\tgoto out_maybe_fallback;"
+    },
+    {
+      "index": 22,
+      "name": "branch_17",
+      "terminal": "return false;",
+      "original_line": 159,
+      "context": "||\n\t\t\t\t     uh_len != payload_len))\n\t\t\t\tgoto out_maybe_fallback;\n\t\t\tsport = get_unaligned_be16(l3_tail + 18);\n\t\t\tdport = get_unaligned_be16(l3_tail + 20);\n\t\t\tif (unlikely(ctx->bypass_port_cnt &&\n\t\t\t\t     zx279133_idm_tun_bypass_port(ctx, proto,\n\t\t\t\t\t\t\t\t  sport,\n\t\t\t\t\t\t\t\t  dport))) {\n\t\t\t\tu64_stats_inc(&stats->rx_tun_bypass_hits);\n\t\t\t\treturn false;"
+    },
+    {
+      "index": 23,
+      "name": "branch_18",
+      "terminal": "goto out_maybe_fallback;",
+      "original_line": 165,
+      "context": "tx->bypass_port_cnt &&\n\t\t\t\t     zx279133_idm_tun_bypass_port(ctx, proto,\n\t\t\t\t\t\t\t\t  sport,\n\t\t\t\t\t\t\t\t  dport))) {\n\t\t\t\tu64_stats_inc(&stats->rx_tun_bypass_hits);\n\t\t\t\treturn false;\n\t\t\t}\n\t\t\tcsum_valid = (meta3 & ZX279133_PPU_META3_HASH_VALID) &&\n\t\t\t\t     uh_check != 0;\n\t\t} else {\n\t\t\tif (unlikely(payload_len < sizeof(struct icmphdr)))\n\t\t\t\tgoto out_maybe_fallback;"
+    },
+    {
+      "index": 24,
+      "name": "branch_19",
+      "terminal": "goto out_maybe_fallback;",
+      "original_line": 178,
+      "context": "ctx->fakeip_idx >= 0 && ctx->fakeip4_mask_be &&\n\t\t    (daddr_be & ctx->fakeip4_mask_be) == ctx->fakeip4_net_be) {\n\t\t\ttarget_dev = ctx->devs[ctx->fakeip_idx];\n\t\t} else if (ctx->route_fib) {\n\t\t\ttarget_dev = zx279133_idm_tun_lookup_v4(ctx, saddr_be,\n\t\t\t\t\t\t\t\tdaddr_be);\n\t\t\tif (target_dev)\n\t\t\t\troute_hit = true;\n\t\t}\n\t\tif (!target_dev)\n\t\t\tgoto out_maybe_fallback;"
+    },
+    {
+      "index": 25,
+      "name": "branch_20",
+      "terminal": "goto out_maybe_fallback;",
+      "original_line": 186,
+      "context": "_tun_lookup_v4(ctx, saddr_be,\n\t\t\t\t\t\t\t\tdaddr_be);\n\t\t\tif (target_dev)\n\t\t\t\troute_hit = true;\n\t\t}\n\t\tif (!target_dev)\n\t\t\tgoto out_maybe_fallback;\n\t} else {\n\t\t__be64 daddr_hi_be;\n\t\tu16 daddr_hi16, sport, dport;\n\t\tu8 nexthdr, hop_limit;\n\n\t\tif (unlikely(avail_len < sizeof(struct ipv6hdr) + 8 ||\n\t\t\t     ((meta0_hi >> 12) & 0xfU) != 6U))\n\t\t\tgoto out_maybe_fallback;"
+    },
+    {
+      "index": 26,
+      "name": "branch_21",
+      "terminal": "goto out_maybe_fallback;",
+      "original_line": 190,
+      "context": "ddr_hi16, sport, dport;\n\t\tu8 nexthdr, hop_limit;\n\n\t\tif (unlikely(avail_len < sizeof(struct ipv6hdr) + 8 ||\n\t\t\t     ((meta0_hi >> 12) & 0xfU) != 6U))\n\t\t\tgoto out_maybe_fallback;\n\t\tpayload_len = get_unaligned_be16(l3_tail + 2);\n\t\tip_len = sizeof(struct ipv6hdr) + payload_len;\n\t\tif (unlikely(payload_len < 8 || ip_len > avail_len))\n\t\t\tgoto out_maybe_fallback;"
+    },
+    {
+      "index": 27,
+      "name": "branch_22",
+      "terminal": "goto out_maybe_fallback;",
+      "original_line": 196,
+      "context": "len = sizeof(struct ipv6hdr) + payload_len;\n\t\tif (unlikely(payload_len < 8 || ip_len > avail_len))\n\t\t\tgoto out_maybe_fallback;\n\t\tnexthdr = l3_tail[4];\n\t\thop_limit = l3_tail[5];\n\t\tif (unlikely(hop_limit <= 1 ||\n\t\t\t     (nexthdr != IPPROTO_TCP && nexthdr != IPPROTO_UDP &&\n\t\t\t      !(ctx->route_fib && nexthdr == IPPROTO_ICMPV6))))\n\t\t\tgoto out_maybe_fallback;"
+    },
+    {
+      "index": 28,
+      "name": "branch_23",
+      "terminal": "goto out_maybe_fallback;",
+      "original_line": 202,
+      "context": "UDP &&\n\t\t\t      !(ctx->route_fib && nexthdr == IPPROTO_ICMPV6))))\n\t\t\tgoto out_maybe_fallback;\n\t\tdaddr_hi_be = get_unaligned((const __be64 *)(l3_tail + 22));\n\t\tdaddr_hi16 = get_unaligned_be16(l3_tail + 22);\n\t\tif (unlikely((daddr_hi16 & 0xff00U) == 0xff00U ||\n\t\t\t     (daddr_hi16 & 0xffc0U) == 0xfe80U ||\n\t\t\t     daddr_hi_be == 0))\n\t\t\tgoto out_maybe_fallback;"
+    },
+    {
+      "index": 29,
+      "name": "branch_24",
+      "terminal": "goto out_maybe_fallback;",
+      "original_line": 207,
+      "context": "nst __be64 *)(l3_tail + 22));\n\t\tdaddr_hi16 = get_unaligned_be16(l3_tail + 22);\n\t\tif (unlikely((daddr_hi16 & 0xff00U) == 0xff00U ||\n\t\t\t     (daddr_hi16 & 0xffc0U) == 0xfe80U ||\n\t\t\t     daddr_hi_be == 0))\n\t\t\tgoto out_maybe_fallback;\n\t\tif (nexthdr == IPPROTO_TCP) {\n\t\t\tu8 doff;\n\n\t\t\tif (unlikely(payload_len < sizeof(struct tcphdr)))\n\t\t\t\tgoto out_maybe_fallback;"
+    },
+    {
+      "index": 30,
+      "name": "branch_25",
+      "terminal": "goto out_maybe_fallback;",
+      "original_line": 211,
+      "context": " (daddr_hi16 & 0xffc0U) == 0xfe80U ||\n\t\t\t     daddr_hi_be == 0))\n\t\t\tgoto out_maybe_fallback;\n\t\tif (nexthdr == IPPROTO_TCP) {\n\t\t\tu8 doff;\n\n\t\t\tif (unlikely(payload_len < sizeof(struct tcphdr)))\n\t\t\t\tgoto out_maybe_fallback;\n\t\t\tdoff = l3_tail[38 + 12] >> 4;\n\t\t\tif (unlikely(doff < 5 ||\n\t\t\t\t     (unsigned int)doff * 4 > payload_len))\n\t\t\t\tgoto out_maybe_fallback;"
+    },
+    {
+      "index": 31,
+      "name": "branch_26",
+      "terminal": "return false;",
+      "original_line": 219,
+      "context": "gned int)doff * 4 > payload_len))\n\t\t\t\tgoto out_maybe_fallback;\n\t\t\tsport = get_unaligned_be16(l3_tail + 38);\n\t\t\tdport = get_unaligned_be16(l3_tail + 40);\n\t\t\tif (unlikely(ctx->bypass_port_cnt &&\n\t\t\t\t     zx279133_idm_tun_bypass_port(ctx, nexthdr,\n\t\t\t\t\t\t\t\t  sport,\n\t\t\t\t\t\t\t\t  dport))) {\n\t\t\t\tu64_stats_inc(&stats->rx_tun_bypass_hits);\n\t\t\t\treturn false;"
+    },
+    {
+      "index": 32,
+      "name": "branch_27",
+      "terminal": "goto out_maybe_fallback;",
+      "original_line": 228,
+      "context": "\treturn false;\n\t\t\t}\n\t\t\tcsum_valid = !!(meta3 & ZX279133_PPU_META3_HASH_VALID);\n\t\t} else if (nexthdr == IPPROTO_UDP) {\n\t\t\tu16 uh_len = get_unaligned_be16(l3_tail + 38 + 4);\n\t\t\tu16 uh_check = get_unaligned_be16(l3_tail + 38 + 6);\n\n\t\t\tif (unlikely(payload_len < sizeof(struct udphdr) ||\n\t\t\t\t     uh_len != payload_len || !uh_check))\n\t\t\t\tgoto out_maybe_fallback;"
+    },
+    {
+      "index": 33,
+      "name": "branch_28",
+      "terminal": "return false;",
+      "original_line": 236,
+      "context": "len != payload_len || !uh_check))\n\t\t\t\tgoto out_maybe_fallback;\n\t\t\tsport = get_unaligned_be16(l3_tail + 38);\n\t\t\tdport = get_unaligned_be16(l3_tail + 40);\n\t\t\tif (unlikely(ctx->bypass_port_cnt &&\n\t\t\t\t     zx279133_idm_tun_bypass_port(ctx, nexthdr,\n\t\t\t\t\t\t\t\t  sport,\n\t\t\t\t\t\t\t\t  dport))) {\n\t\t\t\tu64_stats_inc(&stats->rx_tun_bypass_hits);\n\t\t\t\treturn false;"
+    },
+    {
+      "index": 34,
+      "name": "branch_29",
+      "terminal": "goto out_maybe_fallback;",
+      "original_line": 241,
+      "context": "0);\n\t\t\tif (unlikely(ctx->bypass_port_cnt &&\n\t\t\t\t     zx279133_idm_tun_bypass_port(ctx, nexthdr,\n\t\t\t\t\t\t\t\t  sport,\n\t\t\t\t\t\t\t\t  dport))) {\n\t\t\t\tu64_stats_inc(&stats->rx_tun_bypass_hits);\n\t\t\t\treturn false;\n\t\t\t}\n\t\t\tcsum_valid = !!(meta3 & ZX279133_PPU_META3_HASH_VALID);\n\t\t} else {\n\t\t\tif (unlikely(payload_len < sizeof(struct icmp6hdr)))\n\t\t\t\tgoto out_maybe_fallback;"
+    },
+    {
+      "index": 35,
+      "name": "branch_30",
+      "terminal": "goto out_maybe_fallback;",
+      "original_line": 255,
+      "context": "tx->fakeip6_mask_hi_be &&\n\t\t    (daddr_hi_be & ctx->fakeip6_mask_hi_be) ==\n\t\t    ctx->fakeip6_net_hi_be) {\n\t\t\ttarget_dev = ctx->devs[ctx->fakeip_idx];\n\t\t} else if (ctx->route_fib) {\n\t\t\ttarget_dev = zx279133_idm_tun_lookup_v6(ctx, l3_tail + 6,\n\t\t\t\t\t\t\t\tl3_tail + 22);\n\t\t\tif (target_dev)\n\t\t\t\troute_hit = true;\n\t\t}\n\t\tif (!target_dev)\n\t\t\tgoto out_maybe_fallback;"
+    },
+    {
+      "index": 36,
+      "name": "branch_31",
+      "terminal": "goto fallback;",
+      "original_line": 260,
+      "context": "s[ctx->fakeip_idx];\n\t\t} else if (ctx->route_fib) {\n\t\t\ttarget_dev = zx279133_idm_tun_lookup_v6(ctx, l3_tail + 6,\n\t\t\t\t\t\t\t\tl3_tail + 22);\n\t\t\tif (target_dev)\n\t\t\t\troute_hit = true;\n\t\t}\n\t\tif (!target_dev)\n\t\t\tgoto out_maybe_fallback;\n\t}\n\n\tif (unlikely(!zx279133_idm_tun_dev_ok(target_dev) ||\n\t\t     ip_len > READ_ONCE(target_dev->mtu)))\n\t\tgoto fallback;"
+    },
+    {
+      "index": 37,
+      "name": "branch_32",
+      "terminal": "goto fallback;",
+      "original_line": 269,
+      "context": "dev->mtu)))\n\t\tgoto fallback;\n\n\thard_start = page_address(page);\n\tl3_ptr = (u8 *)data + l3_offset;\n\theadroom = l3_ptr - hard_start;\n\tif (unlikely(headroom < (int)(sizeof(struct xdp_frame) + sizeof(u32)) ||\n\t\t     l3_ptr + ip_len >\n\t\t     hard_start + ZX279133_RX_PAGE_SIZE -\n\t\t     SKB_DATA_ALIGN(sizeof(struct skb_shared_info))))\n\t\tgoto fallback;"
+    },
+    {
+      "index": 38,
+      "name": "consumed_xdp_allocation_failure",
+      "terminal": "return true;",
+      "original_line": 299,
+      "context": " NETIF_F_RXCSUM)) {\n\t\txdp.data_meta = xdp.data - sizeof(u32);\n\t\tput_unaligned(TUN_XDP_META_CSUM_VALID_MAGIC,\n\t\t\t      (u32 *)xdp.data_meta);\n\t\tu64_stats_inc(&stats->rx_tun_csum_valid);\n\t}\n\txdpf = xdp_convert_buff_to_frame(&xdp);\n\tif (unlikely(!xdpf)) {\n\t\tzx279133_rx_recycle_page(page);\n\t\tzx279133_stats_rx_dropped(eth, rx_ndev);\n\t\treturn true;"
+    },
+    {
+      "index": 39,
+      "name": "queued_for_tun",
+      "terminal": "return true;",
+      "original_line": 314,
+      "context": "ondary] &&\n\t    eth->tun_xdp_dev[secondary] != target_dev)\n\t\tzx279133_idm_tun_flush(eth, secondary, stats);\n\teth->tun_xdp_dev[secondary] = target_dev;\n\teth->tun_xdp_batch[secondary][eth->tun_xdp_cnt[secondary]++] = xdpf;\n\tif (eth->tun_xdp_cnt[secondary] == ZX279133_TUN_BATCH_MAX)\n\t\tzx279133_idm_tun_flush(eth, secondary, stats);\n\treturn true;"
+    },
+    {
+      "index": 40,
+      "name": "branch_35",
+      "terminal": "return false;",
+      "original_line": 318,
+      "context": "ev)\n\t\tzx279133_idm_tun_flush(eth, secondary, stats);\n\teth->tun_xdp_dev[secondary] = target_dev;\n\teth->tun_xdp_batch[secondary][eth->tun_xdp_cnt[secondary]++] = xdpf;\n\tif (eth->tun_xdp_cnt[secondary] == ZX279133_TUN_BATCH_MAX)\n\t\tzx279133_idm_tun_flush(eth, secondary, stats);\n\treturn true;\n\nout_maybe_fallback:\n\tif (!has_tun_hint)\n\t\treturn false;"
+    },
+    {
+      "index": 41,
+      "name": "return_false_fallback",
+      "terminal": "return false;",
+      "original_line": 321,
+      "context": "ev[secondary] = target_dev;\n\teth->tun_xdp_batch[secondary][eth->tun_xdp_cnt[secondary]++] = xdpf;\n\tif (eth->tun_xdp_cnt[secondary] == ZX279133_TUN_BATCH_MAX)\n\t\tzx279133_idm_tun_flush(eth, secondary, stats);\n\treturn true;\n\nout_maybe_fallback:\n\tif (!has_tun_hint)\n\t\treturn false;\nfallback:\n\tu64_stats_inc(&stats->rx_tun_fallbacks);\n\treturn false;"
+    }
+  ]
+}
