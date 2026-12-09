@@ -538,15 +538,30 @@ static bool diagnostic_try_tun(struct zx279133_eth *eth,
 		}
 		rx_ndev = eth->lan_ndev;
 		meta0_hi = (u16)(le32_to_cpu(READ_ONCE(desc->metadata[0])) >> 16);
+		l3_offset = 10;
 		if ((meta0_hi & 0xf000U) == 0x4000U)
 			is_v6 = false;
 		else if ((meta0_hi & 0xf000U) == 0x6000U)
 			is_v6 = true;
 		else {
-			zx279133_tun_diag_hit(eth, diag_probe, 10);
-			return false;
+			u16 eth_proto = get_unaligned_be16((const u8 *)data + 12);
+
+			/* Some DSA RX programs preserve the complete Ethernet frame.
+			 * Match the normal skb path, which leaves it intact when the
+			 * metadata does not contain a removed L3 prefix. Keep tagged
+			 * and unrecognised formats on the normal receive path.
+			 */
+			if (eth_proto == ETH_P_IP && len >= ETH_HLEN + 28)
+				is_v6 = false;
+			else if (eth_proto == ETH_P_IPV6 && len >= ETH_HLEN + 48)
+				is_v6 = true;
+			else {
+				zx279133_tun_diag_hit(eth, diag_probe, 10);
+				return false;
+			}
+			meta0_hi = get_unaligned_be16((const u8 *)data + ETH_HLEN);
+			l3_offset = ETH_HLEN;
 		}
-		l3_offset = 10;
 	}
 
 	if (unlikely(is_multicast_ether_addr(data) || !is_valid_ether_addr(data))) {
@@ -913,11 +928,33 @@ static struct observation run(int scenario,bool diagnostic){
  case 19:ctx.bypass_ip_cnt=1;G_bypass=true;break;
  case 20:eth.tun_xdp_cnt[0]=31;eth.tun_xdp_dev[0]=&tun;break;
  }
+
+ if(scenario>=21){
+  memmove(data+14,data+10,iplen);put_unaligned_be16(ETH_P_IP,data+12);len=14+iplen;desc.metadata[0]=0x54;
+  if(scenario==22||scenario==23){ctx.fakeip_idx=-1;G_lookup=scenario==22;}
+  if(scenario==24){ctx.bypass_port_cnt=1;G_bypass=true;}
+  if(scenario==25)put_unaligned_be16(4,data+16);
+  if(scenario==26)put_unaligned_be16(0x8100,data+12);
+  if(scenario==32)data[22]=1;
+  if(scenario==33)data[14]=0x46;
+  if(scenario==34)data[14]=0x60;
+  if((scenario>=27&&scenario<=31)||scenario==35){
+   memset(data+14,0,65);put_unaligned_be16(ETH_P_IPV6,data+12);data[14]=0x60;put_unaligned_be16(25,data+18);data[20]=17;data[21]=64;data[22]=0x24;data[23]=0x0a;data[38]=0xfc;data[39]=1;data[53]=1;
+   put_unaligned_be16(47110,data+54);put_unaligned_be16(3478,data+56);put_unaligned_be16(25,data+58);put_unaligned_be16(0xffff,data+60);memcpy(data+62,ZX279133_TUN_DIAG_COOKIE,17);
+   ctx.fakeip6_mask_hi_be=~0ULL;memcpy(&ctx.fakeip6_net_hi_be,data+38,8);iplen=65;len=14+iplen;
+   if(scenario==28){ctx.fakeip_idx=-1;G_lookup=true;}
+   if(scenario==29){ctx.bypass_port_cnt=1;G_bypass=true;}
+   if(scenario==30)put_unaligned_be16(0,data+60);
+   if(scenario==31)data[21]=1;
+   if(scenario==35){memmove(data+12,data+16,iplen-2);len=10+iplen;desc.metadata[0]=0x60000054;}
+  }
+ }
+
  bool r;
  if(diagnostic){zx279133_tun_diag_rx(&eth,&ctx,queue,data,len,word,&desc,true,false);r=diagnostic_try_tun(&eth,&ctx,false,queue,&p,data,len,word,&desc,&stats);}
  else r=original_try_tun(&eth,&ctx,false,queue,&p,data,len,word,&desc,&stats);
  for(int i=0;i<42;i++)diag_counts[i]=eth.tun_diag_count[i].counter;
- struct observation o={0};o.result=r;o.stats=stats;o.freed=G_freed;o.dropped=G_dropped;o.flushed=G_flushed;o.queued=eth.tun_xdp_cnt[0];o.ttl=data[18];return o;
+ struct observation o={0};o.result=r;o.stats=stats;o.freed=G_freed;o.dropped=G_dropped;o.flushed=G_flushed;o.queued=eth.tun_xdp_cnt[0];o.ttl=data[scenario==35?17:(scenario>=27&&scenario<=31)?21:scenario>=21?22:18];return o;
 }
 int main(void){
  for(int scenario=0;scenario<=20;scenario++){
@@ -935,6 +972,19 @@ int main(void){
   if(scenario==16)assert(diag_counts[39]==1&&b.stats.rx_tun_route_hits==1);
   if(scenario==17)assert(diag_counts[24]==1&&diag_counts[40]==1);
  }
+
+ for(int scenario=21;scenario<=35;scenario++){
+  struct observation old=run(scenario,false),fixed=run(scenario,true);bool good=scenario==21||scenario==22||scenario==27||scenario==28||scenario==35;
+  assert(old.result==(scenario==35));assert(fixed.result==good);
+  if(good){assert(fixed.queued==1&&fixed.stats.rx_tun_xmit_packets==1&&fixed.ttl==63);assert(diag_counts[39]==1&&diag_counts[10]==0);}
+  else assert(fixed.queued==0);
+  if(scenario==22||scenario==28)assert(fixed.stats.rx_tun_route_hits==1);
+  if(scenario==23)assert(diag_counts[24]==1);
+  if(scenario==24)assert(diag_counts[22]==1);
+  if(scenario==29)assert(diag_counts[33]==1);
+ }
+ printf("FRAME_FIX_TESTS_PASSED legacy_scenarios=21 frame_scenarios=15 production_meta0=0x54 ipv4=1 ipv6=1 runtime_verified=0\n");
+
  struct zx279133_eth eth={0};struct zx279133_idm_desc desc={.metadata={0,0,0,0xfeedbeef}};u8 packet[80]={0};memcpy(packet+40,ZX279133_TUN_DIAG_COOKIE,17);
  zx279133_tun_diag=true;zx279133_tun_diag_rx(&eth,NULL,7,packet,80,0x123456,&desc,false,true);
  assert(eth.tun_diag_count[0].counter==1&&eth.tun_diag_count[1].counter==1&&eth.tun_diag_count[2].counter==1&&eth.tun_diag_count[3].counter==1);

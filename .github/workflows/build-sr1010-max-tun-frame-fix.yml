@@ -1,0 +1,105 @@
+name: Build SR1010 Max - TUN frame fix
+'on':
+  push:
+    branches:
+      - fix/sr1010-tun-frame-738f23b
+  workflow_dispatch: null
+permissions:
+  contents: read
+concurrency:
+  group: sr1010-max-tun-frame-fix-${{ github.repository }}
+  cancel-in-progress: false
+defaults:
+  run:
+    shell: bash
+jobs:
+  build:
+    name: Build DSA frame fix with diagnostic counters
+    runs-on: ubuntu-22.04
+    timeout-minutes: 350
+    env:
+      SOURCE_SHA: ${{ github.sha }}
+      INPUTS_JSON: '{"prism":true,"initramfs":false,"parallel_jobs":"4","download_cache":true}'
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            .github/cloud-build
+            .github/npu-tun-diag
+          persist-credentials: false
+      - name: Validate controls and diagnostic differential tests
+        run: >-
+          bash -n .github/cloud-build/build-diag.sh .github/npu-tun-diag/verify-rootfs.sh
+
+          node --test .github/cloud-build/test-build.mjs .github/cloud-build/test-image-integrity.mjs
+
+          gcc -std=gnu11 -O1 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-unused-function -Wno-unused-variable
+          -fsanitize=address,undefined .github/npu-tun-diag/test-diag.c -o "$RUNNER_TEMP/test-tun-diag"
+
+          "$RUNNER_TEMP/test-tun-diag"
+
+
+          bash .github/npu-tun-diag/test-prism-upgrade.sh
+      - name: Record diagnostic options and provenance
+        run: |
+          node .github/cloud-build/build-config.mjs plan
+          node .github/npu-tun-diag/provenance.mjs
+      - name: Prepare disposable cloud runner
+        run: bash .github/cloud-build/build-diag.sh environment
+      - name: Check out exact diagnostic source commit
+        run: >
+          bash .github/cloud-build/build-diag.sh source
+
+          cd "$RUNNER_TEMP/zwrt-source"
+
+          sha256sum -c "$GITHUB_WORKSPACE/.github/npu-tun-diag/source-files.sha256" | tee
+          "$GITHUB_WORKSPACE/build-record/diagnostic-source-verification.txt"
+      - name: Restore pinned source downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/zwrt-source/dl
+          key: zwrt-dl-v1-${{ runner.os }}-4c7ede70ee961d6922a77512deb83d6d262c13a4
+          restore-keys: zwrt-dl-v1-${{ runner.os }}-
+          upload-chunk-size: 33554432
+      - name: Configure the same SR1010 Max package selection
+        run: bash .github/cloud-build/build-diag.sh configure
+      - name: Download and verify dependencies
+        run: bash .github/cloud-build/build-diag.sh download
+      - name: Cache matching host tools and cross compiler
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |-
+            ${{ runner.temp }}/zwrt-source/staging_dir
+            ${{ runner.temp }}/zwrt-source/build_dir/host
+            ${{ runner.temp }}/zwrt-source/build_dir/hostpkg
+            ${{ runner.temp }}/zwrt-source/build_dir/toolchain-*
+          key: zwrt-npu-tools-v1-${{ runner.os }}-4c7ede7-079886df7d47
+      - name: Compile kernel, modules and firmware
+        run: bash .github/cloud-build/build-diag.sh compile
+      - name: Verify board, image integrity, partitions and package ABI
+        run: bash .github/cloud-build/build-diag.sh collect
+      - name: Verify diagnostic module and preserved Prism controller inside image
+        run: bash .github/npu-tun-diag/verify-rootfs.sh
+      - name: Save build diagnostics
+        if: always()
+        run: bash .github/cloud-build/build-diag.sh diagnostics
+      - name: Upload verified diagnostic firmware
+        if: success()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: sr1010-max-tun-frame-fix-${{ github.run_number }}-${{ github.run_attempt }}
+          path: firmware/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+      - name: Upload diagnostic build records
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: sr1010-max-tun-frame-fix-record-${{ github.run_number }}-${{ github.run_attempt }}
+          path: build-record/
+          if-no-files-found: warn
+          retention-days: 14
+          compression-level: 6

@@ -9824,7 +9824,7 @@ offload patches completely clean for DSA-switched routers (ZTE SR1010).
  #include <net/page_pool/helpers.h>
  #include <net/xdp.h>
  #include <net/xdp_sock_drv.h>
-@@ -486,8 +491,628 @@
+@@ -486,8 +491,643 @@
  	return false;
  }
  
@@ -10138,15 +10138,30 @@ offload patches completely clean for DSA-switched routers (ZTE SR1010).
 +		}
 +		rx_ndev = eth->lan_ndev;
 +		meta0_hi = (u16)(le32_to_cpu(READ_ONCE(desc->metadata[0])) >> 16);
++		l3_offset = 10;
 +		if ((meta0_hi & 0xf000U) == 0x4000U)
 +			is_v6 = false;
 +		else if ((meta0_hi & 0xf000U) == 0x6000U)
 +			is_v6 = true;
 +		else {
-+			zx279133_tun_diag_hit(eth, diag_probe, 10);
-+			return false;
++			u16 eth_proto = get_unaligned_be16((const u8 *)data + 12);
++
++			/* Some DSA RX programs preserve the complete Ethernet frame.
++			 * Match the normal skb path, which leaves it intact when the
++			 * metadata does not contain a removed L3 prefix. Keep tagged
++			 * and unrecognised formats on the normal receive path.
++			 */
++			if (eth_proto == ETH_P_IP && len >= ETH_HLEN + 28)
++				is_v6 = false;
++			else if (eth_proto == ETH_P_IPV6 && len >= ETH_HLEN + 48)
++				is_v6 = true;
++			else {
++				zx279133_tun_diag_hit(eth, diag_probe, 10);
++				return false;
++			}
++			meta0_hi = get_unaligned_be16((const u8 *)data + ETH_HLEN);
++			l3_offset = ETH_HLEN;
 +		}
-+		l3_offset = 10;
 +	}
 +
 +	if (unlikely(is_multicast_ether_addr(data) || !is_valid_ether_addr(data))) {
@@ -10453,7 +10468,7 @@ offload patches completely clean for DSA-switched routers (ZTE SR1010).
  					 unsigned int queue, u16 count,
  					 bool *xdp_tx, bool *xdp_redirect)
  {
-@@ -564,6 +1189,31 @@
+@@ -564,6 +1204,31 @@
  			goto reuse_buffer;
  		}
  		if (word1 & BIT(15)) {
@@ -10485,7 +10500,7 @@ offload patches completely clean for DSA-switched routers (ZTE SR1010).
  			u64_stats_inc(&stats->rx_descriptor_flag_drops);
  			zx279133_stats_rx_dropped(eth, ndev);
  			goto reuse_buffer;
-@@ -577,8 +1227,9 @@
+@@ -577,8 +1242,9 @@
  		 * A LAN port switched to WAN-type hands its frames for the CPU
  		 * to the WAN queues, whole, with its transport VID in word 1.
  		 */
@@ -10497,7 +10512,7 @@ offload patches completely clean for DSA-switched routers (ZTE SR1010).
  
  		if (buffer.xsk) {
  			struct xdp_buff *replacement_xsk;
-@@ -753,6 +1404,14 @@
+@@ -753,6 +1419,14 @@
  		}
  
 +		zx279133_tun_diag_rx(eth, tun_ctx, queue, data, len, word1, desc,
@@ -10512,7 +10527,7 @@ offload patches completely clean for DSA-switched routers (ZTE SR1010).
  			skb = napi_build_skb(page_address(page),
  					     ZX279133_RX_PAGE_SIZE);
  			if (!skb) {
-@@ -847,15 +1506,29 @@
+@@ -847,15 +1521,29 @@
  			/* The terminal PPU program marks only parsed transport tuples.
  			 * XDP may have changed that tuple before XDP_PASS delivery.
  			 */
@@ -10549,7 +10564,7 @@ offload patches completely clean for DSA-switched routers (ZTE SR1010).
  			skb->protocol = eth_type_trans(skb, rx_ndev);
  			napi_gro_receive(napi, skb);
  			dev_sw_netstats_rx_add(rx_ndev, len);
-@@ -1040,25 +1713,35 @@
+@@ -1040,25 +1728,35 @@
  		u64_stats_inc(&stats->overlaps);
  	/* A common hardware supply can deliver a page from the other pool. */
  	xdp_set_return_frame_no_direct();
@@ -10604,7 +10619,7 @@ offload patches completely clean for DSA-switched routers (ZTE SR1010).
  	eth->rx_poll_cursor[group] = cursor;
  	if (xdp_tx)
  		zx279133_xdp_flush(eth);
-@@ -1420,56 +2103,63 @@
+@@ -1420,56 +2118,63 @@
   *    and the CPU133-only 0x5c0 = 7.
   */
  
@@ -10698,7 +10713,7 @@ offload patches completely clean for DSA-switched routers (ZTE SR1010).
  
  	writel(lower_32_bits(eth->rx_normal_bp_dma), idm + 0x0104);
  	writel(lower_32_bits(eth->idm_base + ZX279133_IDM_FREE_RING1),
-@@ -1478,11 +2168,31 @@
+@@ -1478,11 +2183,31 @@
  	       idm + 0x0118);
  	writel(lower_32_bits(eth->idm_base + ZX279133_IDM_FREE_RING3),
  	       idm + 0x011c);
@@ -10735,7 +10750,7 @@ offload patches completely clean for DSA-switched routers (ZTE SR1010).
  }
  
  static void zx279133_idm_tx_deconfigure(struct zx279133_eth *eth)
-@@ -1490,8 +2200,12 @@
+@@ -1490,8 +2215,12 @@
  	void __iomem *idm = eth->base + ZX279133_IDM_BASE;
  	int i;
  
@@ -10749,7 +10764,7 @@ offload patches completely clean for DSA-switched routers (ZTE SR1010).
  }
  
  int zx279133_idm_tx_prepare(struct zx279133_eth *eth)
-@@ -1735,3 +2449,78 @@
+@@ -1735,3 +2464,78 @@
  	return 0;
  }
  EXPORT_SYMBOL_GPL(zx279133_idm_omci_xmit_ppu);

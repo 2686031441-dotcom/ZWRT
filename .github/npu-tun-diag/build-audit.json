@@ -1,26 +1,39 @@
 {
-  "source_commit": "4c7ede70ee961d6922a77512deb83d6d262c13a4",
-  "source_path": "target/linux/zte/patches-7.3/406-net-zx279133-direct-multiport-wan.patch",
-  "source_git_blob": "7eacf6f86b2a521a4cbfa2d5acaab920211fa5eb",
-  "source_sha256": "f438dc87dba597c2b2e6c173ecdd0a5634c366b41bc994f50274fe38596ff727",
-  "candidate_sha256": "672b89d10b5f68cedc82fe1caf97bef4c4a596ca70d72e5572cdc2748e125af8",
-  "overlay_sha256": "17e9fa13c3717729e5c9a812eb614ed043fee891e65613fcedab5f6a191165bb",
+  "source_commit": "738f23b08f1f424fb53fb7b0aed4969f0d780c04",
+  "source_patch_sha256": "672b89d10b5f68cedc82fe1caf97bef4c4a596ca70d72e5572cdc2748e125af8",
+  "candidate_patch_sha256": "1d7faaece4e8d907c0ae14c72905f73a281f4cbe8bb166f8f498e98548b85b21",
+  "source_unchanged_except_DSA_frame_recognition": true,
+  "country_routing_unchanged": true,
+  "bypass_rules_unchanged": true,
+  "private_kernel_file": "drivers/net/ethernet/zte/zx279133-idm.c",
+  "production_evidence": {
+    "probes": 24,
+    "entered": 24,
+    "rejected_at_counter": 10,
+    "metadata0": "0x54"
+  },
+  "kernel_patch_structure_verified": true,
+  "target_kernel_compiled": false,
+  "device_runtime_verified": false,
   "diagnostic_counter_count": 42,
   "default_enabled": false,
   "tagged_probes_only": true,
   "max_probe_frame_bytes": 512,
   "new_sysfs_attribute": "npu_tun_diag",
   "module_parameter": "tun_diag",
-  "forwarding_expression_tokens_preserved": true,
-  "overlay_apply_and_reverse_verified": true,
-  "kernel_patch_structure_verified": true,
-  "target_kernel_compiled": false,
-  "router_changed": false,
-  "local_c_differential_test": {
+  "local_c_tests": {
     "passed": true,
-    "scenarios": 21,
-    "compiler": "Ubuntu 22.04 GCC x86_64 with ASan and UBSan",
-    "kernel_api_stubs": true,
-    "target_kernel_build": false
-  }
+    "legacy_scenarios": 21,
+    "new_scenarios": 15,
+    "compiler": "GCC x86_64 ASan UBSan with kernel API stubs"
+  },
+  "prism_backup_tests": {
+    "passed": true,
+    "cases": 5
+  },
+  "prism_prepare_tests": {
+    "passed": true,
+    "cases": 4
+  },
+  "router_changed_by_build": false
 }

@@ -2,10 +2,12 @@
   "schema": 1,
   "diagnostic_only": true,
   "official_base_commit": "4c7ede70ee961d6922a77512deb83d6d262c13a4",
-  "driver_patch_sha256": "672b89d10b5f68cedc82fe1caf97bef4c4a596ca70d72e5572cdc2748e125af8",
-  "controller_sha256": "2df3d2611fa87af4515a37781b1f3e18d306264aa98f1a784b3225af53e09eb3",
+  "diagnostic_base_commit": "738f23b08f1f424fb53fb7b0aed4969f0d780c04",
+  "driver_patch_sha256": "1d7faaece4e8d907c0ae14c72905f73a281f4cbe8bb166f8f498e98548b85b21",
+  "controller_sha256": "0a39de90ca0f61cb89ab973949ff75108708c1a8d6e9f2a8fa6800072c0197f6",
   "cookie": "PRISM-TUN-DIAG-V1",
   "counter_count": 42,
   "default_enabled": false,
-  "forwarding_logic_changed": false
+  "forwarding_logic_changed": true,
+  "fix_scope": "DSA full Ethernet frame recognition; existing country and port policy retained"
 }

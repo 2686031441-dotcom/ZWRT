@@ -59,10 +59,11 @@
     },
     {
       "index": 10,
-      "name": "branch_05",
+      "name": "unsupported_DSA_packet_layout",
       "terminal": "return false;",
       "original_line": 76,
-      "context": ">lan_dsa_active) || !eth->lan_ndev ||\n\t\t    !netif_running(eth->lan_ndev) || len < 10 + 28)\n\t\t\treturn false;\n\t\trx_ndev = eth->lan_ndev;\n\t\tmeta0_hi = (u16)(le32_to_cpu(READ_ONCE(desc->metadata[0])) >> 16);\n\t\tif ((meta0_hi & 0xf000U) == 0x4000U)\n\t\t\tis_v6 = false;\n\t\telse if ((meta0_hi & 0xf000U) == 0x6000U)\n\t\t\tis_v6 = true;\n\t\telse\n\t\t\treturn false;"
+      "context": ">lan_dsa_active) || !eth->lan_ndev ||\n\t\t    !netif_running(eth->lan_ndev) || len < 10 + 28)\n\t\t\treturn false;\n\t\trx_ndev = eth->lan_ndev;\n\t\tmeta0_hi = (u16)(le32_to_cpu(READ_ONCE(desc->metadata[0])) >> 16);\n\t\tif ((meta0_hi & 0xf000U) == 0x4000U)\n\t\t\tis_v6 = false;\n\t\telse if ((meta0_hi & 0xf000U) == 0x6000U)\n\t\t\tis_v6 = true;\n\t\telse\n\t\t\treturn false;",
+      "note": "Neither recognised compressed metadata nor a supported full Ethernet IPv4/IPv6 frame"
     },
     {
       "index": 11,

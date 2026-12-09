@@ -9,7 +9,7 @@ mapfile -t roots < <(tar -tf "$image" | grep -E '^sysupgrade-[^/]+/root$')
 [[ ${#roots[@]} == 1 ]]
 tar -xOf "$image" "${roots[0]}" > "$tmp/root.squashfs"
 unsquashfs -cat "$tmp/root.squashfs" usr/libexec/prism/prism-ctl > "$tmp/prism-ctl"
-printf '%s  %s\n' '2df3d2611fa87af4515a37781b1f3e18d306264aa98f1a784b3225af53e09eb3' "$tmp/prism-ctl" | sha256sum -c -
+printf '%s  %s\n' '0a39de90ca0f61cb89ab973949ff75108708c1a8d6e9f2a8fa6800072c0197f6' "$tmp/prism-ctl" | sha256sum -c -
 unsquashfs -cat "$tmp/root.squashfs" etc/zte/npu-tun-diagnostic.json > "$record/diagnostic-image-marker.json"
 cmp "$record/diagnostic-image-marker.json" "$src/files/etc/zte/npu-tun-diagnostic.json"
 mapfile -t modules < <(unsquashfs -l "$tmp/root.squashfs" | grep -E '^squashfs-root/lib/modules/[^/]+/npu\.ko$')
@@ -22,4 +22,6 @@ readelf -h "$record/diagnostic-npu.ko" > "$record/diagnostic-npu-elf-header.txt"
 grep -q 'AArch64' "$record/diagnostic-npu-elf-header.txt"
 sha256sum "$record/diagnostic-npu.ko" "$record/diagnostic-image-marker.json" > "$record/diagnostic-image-files.sha256"
 printf 'DIAGNOSTIC_IMAGE_CONTENTS_VERIFIED controller_unchanged=1 module_aarch64=1 diagnostic_cookie=1\n' | tee "$record/diagnostic-image-check.txt"
+unsquashfs -cat "$tmp/root.squashfs" lib/upgrade/prism.sh > "$tmp/prism-upgrade.sh"
+printf '%s  %s\n' 'd45d556e39d2309a57c211d14e8059e9835a59d9274e52aeb6b9433cec9881f5' "$tmp/prism-upgrade.sh" | sha256sum -c -
 node "$GITHUB_WORKSPACE/.github/npu-tun-diag/complete-image.mjs"

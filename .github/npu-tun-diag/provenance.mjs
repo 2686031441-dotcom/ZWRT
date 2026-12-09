@@ -15,5 +15,5 @@ provenance.official_base_commit='4c7ede70ee961d6922a77512deb83d6d262c13a4';
 provenance.diagnostic_only=true;
 provenance.selection=selection;
 provenance.diagnostic_audit=JSON.parse(fs.readFileSync(path.join(process.env.GITHUB_WORKSPACE,'.github/npu-tun-diag/build-audit.json'),'utf8'));
-provenance.notes=['Diagnostic driver counters are disabled by default.','The pre-existing custom Prism controller is included byte-for-byte.','This build does not contain a subscription, proxy credentials or router configuration.','Device flashing and runtime probe collection have not been performed by the build.'];
+provenance.notes=['Diagnostic driver counters are disabled by default.','The DSA RX path also recognises complete Ethernet IPv4/IPv6 frames.','Existing custom routing is retained, with an explicit configuration generation failure guard.','The upgrade hook recognises the GeoSite dependency injected by the custom controller.','This build does not contain a subscription, proxy credentials or router configuration.','Device flashing and runtime probe collection have not been performed by the build.'];
 fs.writeFileSync(p,JSON.stringify(provenance,null,2)+'\n');

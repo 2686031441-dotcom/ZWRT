@@ -2683,8 +2683,11 @@ teardown_dataplane() {
 }
 
 prepare_locked() {
-	hydrate_reserved_mem
-	generate_runtime_yaml
+	hydrate_reserved_mem || return 1
+	if ! generate_runtime_yaml; then
+		set_last_error "runtime configuration generation failed (check country CIDRs and GeoSite data)"
+		return 1
+	fi
 	if [ "$CFG_ENABLED" = "1" ]; then
 		if [ "$CFG_DNS_HIJACK" = "1" ]; then
 			if ! check_flowproxy_conflict; then

@@ -1,4 +1,5 @@
-672b89d10b5f68cedc82fe1caf97bef4c4a596ca70d72e5572cdc2748e125af8  target/linux/zte/patches-7.3/406-net-zx279133-direct-multiport-wan.patch
-2df3d2611fa87af4515a37781b1f3e18d306264aa98f1a784b3225af53e09eb3  files/usr/libexec/prism/prism-ctl
-15d91d522ae829ca8e3994f503bbb9adaf700aa11e3e629b8cf08a77f50ef3c5  files/etc/zte/npu-tun-diagnostic.json
-1206c3a78eadcefec587c919ae5e987153b25711bca07f0c6bd1c1af48609224  files/usr/share/zte/npu-tun-diag-counters.json
+1d7faaece4e8d907c0ae14c72905f73a281f4cbe8bb166f8f498e98548b85b21  target/linux/zte/patches-7.3/406-net-zx279133-direct-multiport-wan.patch
+0a39de90ca0f61cb89ab973949ff75108708c1a8d6e9f2a8fa6800072c0197f6  files/usr/libexec/prism/prism-ctl
+d45d556e39d2309a57c211d14e8059e9835a59d9274e52aeb6b9433cec9881f5  files/lib/upgrade/prism.sh
+44e82d95994663dcabf6f5d77b2797dd4c25c3ce4ccfc689cda9f58157bd9e23  files/etc/zte/npu-tun-diagnostic.json
+0300f5137dd87ba31caccd94fe941c4a5c54459aa9207be22bdd69512d6a8c24  files/usr/share/zte/npu-tun-diag-counters.json
