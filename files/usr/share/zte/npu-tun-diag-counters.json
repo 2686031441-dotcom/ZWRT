@@ -1,6 +1,6 @@
 {
   "cookie": "PRISM-TUN-DIAG-V1",
-  "count": 42,
+  "count": 43,
   "counters": [
     {
       "index": 0,
@@ -281,6 +281,11 @@
       "terminal": "return false;",
       "original_line": 321,
       "context": "ev[secondary] = target_dev;\n\teth->tun_xdp_batch[secondary][eth->tun_xdp_cnt[secondary]++] = xdpf;\n\tif (eth->tun_xdp_cnt[secondary] == ZX279133_TUN_BATCH_MAX)\n\t\tzx279133_idm_tun_flush(eth, secondary, stats);\n\treturn true;\n\nout_maybe_fallback:\n\tif (!has_tun_hint)\n\t\treturn false;\nfallback:\n\tu64_stats_inc(&stats->rx_tun_fallbacks);\n\treturn false;"
+    },
+    {
+      "index": 42,
+      "name": "route_mark_queued_for_tun",
+      "context": "Controlled probe queued to XDP batch via the marked lookup; not delivery proof."
     }
   ]
 }

@@ -3,11 +3,15 @@
   "diagnostic_only": true,
   "official_base_commit": "4c7ede70ee961d6922a77512deb83d6d262c13a4",
   "diagnostic_base_commit": "738f23b08f1f424fb53fb7b0aed4969f0d780c04",
-  "driver_patch_sha256": "1d7faaece4e8d907c0ae14c72905f73a281f4cbe8bb166f8f498e98548b85b21",
+  "driver_patch_sha256": "1b7a3055321a9930ba0da8aaa80f3bdcc158df0d4dced1d718f1f1b5b5ff0897",
   "controller_sha256": "0a39de90ca0f61cb89ab973949ff75108708c1a8d6e9f2a8fa6800072c0197f6",
   "cookie": "PRISM-TUN-DIAG-V1",
-  "counter_count": 42,
+  "counter_count": 43,
   "default_enabled": false,
   "forwarding_logic_changed": true,
-  "fix_scope": "DSA full Ethernet frame recognition; existing country and port policy retained"
+  "fix_scope": "DSA frame recognition and default-off scoped IPv4 UDP marked lookup",
+  "route_mark_version": 1,
+  "route_mark_default_enabled": false,
+  "route_mark_scope": "one permitted LAN IPv4 client, destination /32 and UDP destination port",
+  "frame_fix_base_commit": "2bdd7f9967a9ef29136d4ea559e892512ef3b6b3"
 }

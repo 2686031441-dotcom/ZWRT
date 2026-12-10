@@ -1,8 +1,7 @@
 {
-  "source_commit": "738f23b08f1f424fb53fb7b0aed4969f0d780c04",
-  "source_patch_sha256": "672b89d10b5f68cedc82fe1caf97bef4c4a596ca70d72e5572cdc2748e125af8",
-  "candidate_patch_sha256": "1d7faaece4e8d907c0ae14c72905f73a281f4cbe8bb166f8f498e98548b85b21",
-  "source_unchanged_except_DSA_frame_recognition": true,
+  "source_commit": "2bdd7f9967a9ef29136d4ea559e892512ef3b6b3",
+  "source_patch_sha256": "1d7faaece4e8d907c0ae14c72905f73a281f4cbe8bb166f8f498e98548b85b21",
+  "candidate_patch_sha256": "1b7a3055321a9930ba0da8aaa80f3bdcc158df0d4dced1d718f1f1b5b5ff0897",
   "country_routing_unchanged": true,
   "bypass_rules_unchanged": true,
   "private_kernel_file": "drivers/net/ethernet/zte/zx279133-idm.c",
@@ -15,7 +14,7 @@
   "kernel_patch_structure_verified": true,
   "target_kernel_compiled": false,
   "device_runtime_verified": false,
-  "diagnostic_counter_count": 42,
+  "diagnostic_counter_count": 43,
   "default_enabled": false,
   "tagged_probes_only": true,
   "max_probe_frame_bytes": 512,
@@ -35,5 +34,8 @@
     "passed": true,
     "cases": 4
   },
-  "router_changed_by_build": false
+  "router_changed_by_build": false,
+  "route_mark_default_enabled": false,
+  "object_link_check": "ARM64 GCC 14 npu.o linked on patched Linux 7.3.7",
+  "mocked_route_table_checks": true
 }

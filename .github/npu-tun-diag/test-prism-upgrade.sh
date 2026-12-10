@@ -37,3 +37,9 @@ if run_prepare prepare-fixed.sh 1 0; then exit 1; fi
 run_prepare prepare-fixed.sh 0 0
 [ -e "$base/fw4" ]
 echo GEOSITE_FIX_TESTS_PASSED backup_cases=5 prepare_cases=4
+
+# Compile and run the marked lookup policy fixture without router access.
+route_test="$(mktemp)"
+trap 'rm -f "$route_test"' EXIT
+cc -std=gnu11 -Wall -Wextra -Werror test-marked-lookup.c -o "$route_test"
+"$route_test"
