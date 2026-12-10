@@ -14,6 +14,7 @@ defaults:
     shell: bash
 jobs:
   build:
+    if: ${{ github.event_name != 'push' || github.event.head_commit.message != 'Export pinned SR1010 Max source cache only' }}
     name: Build DSA frame fix with diagnostic counters
     runs-on: ubuntu-22.04
     timeout-minutes: 350
@@ -103,3 +104,39 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
           compression-level: 6
+
+  export_source_cache:
+    name: Export cached sources (no compilation)
+    if: ${{ github.event_name == 'push' && github.event.head_commit.message == 'Export pinned SR1010 Max source cache only' }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 14
+    steps:
+      - name: Restore exact existing source cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/zwrt-source/dl
+          key: zwrt-dl-v1-${{ runner.os }}-4c7ede70ee961d6922a77512deb83d6d262c13a4
+          fail-on-cache-miss: true
+      - name: Package only source archives and checksums
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/cache-export"
+          mkdir -p "$out"
+          cd "$RUNNER_TEMP/zwrt-source/dl"
+          find . -maxdepth 1 -type f \( -name '*.tar.*' -o -name '*.tgz' -o -name '*.tbz2' -o -name '*.zip' -o -name '*.gz' -o -name '*.xz' -o -name '*.bz2' -o -name '*.zst' \) -print0 | LC_ALL=C sort -z > "$out/files.list"
+          test "$(tr -cd '\000' < "$out/files.list" | wc -c)" -ge 20
+          xargs -0 sha256sum -- < "$out/files.list" > "$out/DL-SHA256SUMS"
+          tar --null --verbatim-files-from --no-recursion -T "$out/files.list" -cf "$out/zwrt-dl.tar"
+          cd "$out"
+          sha256sum zwrt-dl.tar > TAR-SHA256SUM
+      - name: Upload source cache only
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: sr1010-max-pinned-source-cache
+          path: |
+            ${{ runner.temp }}/cache-export/zwrt-dl.tar
+            ${{ runner.temp }}/cache-export/DL-SHA256SUMS
+            ${{ runner.temp }}/cache-export/TAR-SHA256SUM
+          retention-days: 2
+          compression-level: 0
+          if-no-files-found: error
