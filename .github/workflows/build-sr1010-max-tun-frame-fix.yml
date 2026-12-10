@@ -14,7 +14,7 @@ defaults:
     shell: bash
 jobs:
   build:
-    if: ${{ github.event_name != 'push' || github.event.head_commit.message != 'Export pinned SR1010 Max source cache only' }}
+    if: ${{ github.event_name == 'push' && !startsWith(github.event.head_commit.message, 'Export pinned SR1010 Max source cache only') }}
     name: Build DSA frame fix with diagnostic counters
     runs-on: ubuntu-22.04
     timeout-minutes: 350
@@ -107,7 +107,7 @@ jobs:
 
   export_source_cache:
     name: Export cached sources (no compilation)
-    if: ${{ github.event_name == 'push' && github.event.head_commit.message == 'Export pinned SR1010 Max source cache only' }}
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.event.head_commit.message == 'Export pinned SR1010 Max source cache only') }}
     runs-on: ubuntu-22.04
     timeout-minutes: 14
     steps:
