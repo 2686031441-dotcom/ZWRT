@@ -129,16 +129,101 @@ jobs:
           tar --null --verbatim-files-from --no-recursion -T "$out/files.list" -cf "$out/zwrt-dl.tar"
           cd "$out"
           sha256sum zwrt-dl.tar > TAR-SHA256SUM
-      - name: Upload source cache only
+          split -b 48M -d -a 2 zwrt-dl.tar zwrt-dl.part-
+          find . -maxdepth 1 -name 'zwrt-dl.part-*' -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum -- > PART-SHA256SUMS
+          awk 'END{exit !(NR==11)}' PART-SHA256SUMS
+      - name: Upload verification manifests
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: sr1010-max-pinned-source-cache
-          path: |
-            ${{ runner.temp }}/cache-export/zwrt-dl.tar
-            ${{ runner.temp }}/cache-export/DL-SHA256SUMS
-            ${{ runner.temp }}/cache-export/TAR-SHA256SUM
+          name: sr1010-cache-manifests
+          path: ${{ runner.temp }}/cache-export/*SHA256SUM*
+          retention-days: 2
+          if-no-files-found: error
+      - name: Upload source cache part 00
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: sr1010-cache-part-00
+          path: ${{ runner.temp }}/cache-export/zwrt-dl.part-00
           retention-days: 2
           compression-level: 0
           if-no-files-found: error
-
-# One cache-only export requested after Actions was re-enabled.
+      - name: Upload source cache part 01
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: sr1010-cache-part-01
+          path: ${{ runner.temp }}/cache-export/zwrt-dl.part-01
+          retention-days: 2
+          compression-level: 0
+          if-no-files-found: error
+      - name: Upload source cache part 02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: sr1010-cache-part-02
+          path: ${{ runner.temp }}/cache-export/zwrt-dl.part-02
+          retention-days: 2
+          compression-level: 0
+          if-no-files-found: error
+      - name: Upload source cache part 03
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: sr1010-cache-part-03
+          path: ${{ runner.temp }}/cache-export/zwrt-dl.part-03
+          retention-days: 2
+          compression-level: 0
+          if-no-files-found: error
+      - name: Upload source cache part 04
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: sr1010-cache-part-04
+          path: ${{ runner.temp }}/cache-export/zwrt-dl.part-04
+          retention-days: 2
+          compression-level: 0
+          if-no-files-found: error
+      - name: Upload source cache part 05
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: sr1010-cache-part-05
+          path: ${{ runner.temp }}/cache-export/zwrt-dl.part-05
+          retention-days: 2
+          compression-level: 0
+          if-no-files-found: error
+      - name: Upload source cache part 06
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: sr1010-cache-part-06
+          path: ${{ runner.temp }}/cache-export/zwrt-dl.part-06
+          retention-days: 2
+          compression-level: 0
+          if-no-files-found: error
+      - name: Upload source cache part 07
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: sr1010-cache-part-07
+          path: ${{ runner.temp }}/cache-export/zwrt-dl.part-07
+          retention-days: 2
+          compression-level: 0
+          if-no-files-found: error
+      - name: Upload source cache part 08
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: sr1010-cache-part-08
+          path: ${{ runner.temp }}/cache-export/zwrt-dl.part-08
+          retention-days: 2
+          compression-level: 0
+          if-no-files-found: error
+      - name: Upload source cache part 09
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: sr1010-cache-part-09
+          path: ${{ runner.temp }}/cache-export/zwrt-dl.part-09
+          retention-days: 2
+          compression-level: 0
+          if-no-files-found: error
+      - name: Upload source cache part 10
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: sr1010-cache-part-10
+          path: ${{ runner.temp }}/cache-export/zwrt-dl.part-10
+          retention-days: 2
+          compression-level: 0
+          if-no-files-found: error
