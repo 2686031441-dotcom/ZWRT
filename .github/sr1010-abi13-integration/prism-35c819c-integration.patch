@@ -1057,6 +1057,44 @@ index 0000000..e67f845
 +	sr1010policy.RUnlock()
 +	select{case err:=<-done:if err!=nil{t.Fatal(err)};case <-time.After(2*time.Second):t.Fatal("publication never resumed")}
 +}
+diff --git a/hub/executor/sr1010_selector_identity_test.go b/hub/executor/sr1010_selector_identity_test.go
+new file mode 100644
+index 0000000..c176a43
+--- /dev/null
++++ b/hub/executor/sr1010_selector_identity_test.go
+@@ -0,0 +1,32 @@
++package executor
++
++import (
++ "context"
++ "net/netip"
++ "testing"
++ "time"
++ "github.com/metacubex/mihomo/component/sr1010policy"
++ "github.com/metacubex/mihomo/config"
++ C "github.com/metacubex/mihomo/constant"
++ T "github.com/metacubex/mihomo/tunnel"
++ "fmt"
++)
++
++type sr1010NamedImpostor struct { C.PacketConn; names C.Chain }
++func(p sr1010NamedImpostor)Chains()C.Chain{return p.names}
++
++func TestSR1010ParsedSelectorConnectedCreator(t *testing.T){
++ port,_:=sr1010SOCKSUDP(t)
++ text:=fmt.Sprintf("mode: rule\nproxies:\n  - {name: parsed-leaf, type: socks5, server: 127.0.0.1, port: %d, udp: true}\nproxy-groups:\n  - {name: parsed-group, type: select, proxies: [parsed-leaf], default-selected: parsed-leaf}\nrules:\n  - MATCH,parsed-group\n",port)
++ cfg,err:=config.Parse([]byte(text));if err!=nil{t.Fatal(err)}
++ oldP,oldPD,oldR,oldRP,oldMode:=T.Proxies(),T.Providers(),T.Rules(),T.RuleProviders(),T.Mode()
++ T.UpdateProxies(cfg.Proxies,cfg.Providers);T.UpdateRules(cfg.Rules,cfg.SubRules,cfg.RuleProviders);T.SetMode(T.Rule)
++ t.Cleanup(func(){T.UpdateProxies(oldP,oldPD);T.UpdateRules(oldR,nil,oldRP);T.SetMode(oldMode)})
++ root:=cfg.Proxies["parsed-group"]
++ sr1010policy.RLock();b:=sr1010SnapshotPilot(root,cfg.Rules[0]);sr1010policy.RUnlock()
++ if b==nil{t.Fatal("actual parsed selector rejected")}
++ ctx,cancel:=context.WithTimeout(context.Background(),3*time.Second);defer cancel()
++ pc,err:=root.ListenPacketContext(ctx,&C.Metadata{NetWork:C.UDP,DstIP:netip.MustParseAddr("198.51.100.111"),DstPort:41011});if err!=nil{t.Fatal(err)};defer pc.Close()
++ sr1010policy.RLock();current:=b.CurrentLocked()&&b.MatchesConnection(pc);impostor:=b.MatchesConnection(sr1010NamedImpostor{names:pc.Chains()});sr1010policy.RUnlock()
++ if !current||impostor{t.Fatalf("concrete selector leaf identity: actual=%v same-name-impostor=%v",current,impostor)}
++}
 diff --git a/hub/hub.go b/hub/hub.go
 index 29ddd2e..2cc4212 100644
 --- a/hub/hub.go

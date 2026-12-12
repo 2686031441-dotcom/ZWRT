@@ -45,6 +45,7 @@ mkdir -p /tmp
  log=record/('native-'+mode+'.log')
  cmd=['qemu-system-aarch64','-machine','virt,gic-version=3','-cpu','cortex-a53','-m','384','-smp','2','-display','none','-nodefaults','-serial','stdio','-monitor','none','-nic','none','-no-reboot','-kernel',str(runtime/'Image'),'-initrd',str(initrd),'-append','console=ttyAMA0 rdinit=/init panic=1']
  with log.open('wb') as f:subprocess.run(cmd,stdout=f,stderr=subprocess.STDOUT,timeout=180,check=True)
+ print(log.read_text(),flush=True)
  subprocess.run([sys.executable,str(package/'check-join.py'),str(log)],check=True)
  if mode=='guards':
   text=log.read_text()

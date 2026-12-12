@@ -2,8 +2,8 @@
   "schema": 1,
   "source_commit": "35c819cf53f9d84e88ee542c8301fb35ae076c81",
   "base_sha256": "1a620c53b03c52edafac8b25d07e4454757349dd404600540cc9b80029a06c00",
-  "overlay_sha256": "fe985761d278f9ac5688642f40f3a03e685c6cbf774dffa7c87eda7d17d4970c",
-  "reviewable_patch_sha256": "67459182fa372ff3d030a7386829d5254534e1da85c49ced486f1eba82b90810",
+  "overlay_sha256": "6eae3f5f47743cdacfdb952b091520f8d1d301ceacb570e4b7c4c8e5ec29404f",
+  "reviewable_patch_sha256": "2b44b07435822e6975c00c81aaedf2594ea97829ebbe1bf7923a029454260188",
   "files": [
     {
       "path": "overlay/adapter/outbound/base.go",
@@ -89,6 +89,11 @@
       "path": "overlay/hub/executor/sr1010_publication_test.go",
       "bytes": 4625,
       "sha256": "fc3b2d4e9f4d5bc1d7f6df94a80dde5230034bfbad7810fa5db944ed6346d059"
+    },
+    {
+      "path": "overlay/hub/executor/sr1010_selector_identity_test.go",
+      "bytes": 1825,
+      "sha256": "ff6feafbd112f9975806b9df5747eb3cc2d999f1ec615a6c4f2b0deb2bdc3160"
     },
     {
       "path": "overlay/hub/hub.go",
