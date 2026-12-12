@@ -663,15 +663,18 @@ index 22d6b18..6513fb2 100644
 +func (m *manualSelection) Set(s string)   { m.value.Store(&s) }
 diff --git a/component/sr1010policy/gate.go b/component/sr1010policy/gate.go
 new file mode 100644
-index 0000000..5fa5965
+index 0000000..cf30da7
 --- /dev/null
 +++ b/component/sr1010policy/gate.go
-@@ -0,0 +1,17 @@
+@@ -0,0 +1,42 @@
 +// Package sr1010policy serializes experimental evidence with core policy
 +// publication. It grants no kernel, TUN or NPU authority.
 +package sr1010policy
 +
-+import "sync"
++import (
++ "sync"
++ C "github.com/metacubex/mihomo/constant"
++)
 +
 +var mu sync.RWMutex
 +var generation uint64 = 1
@@ -684,6 +687,28 @@ index 0000000..5fa5965
 +func RUnlock() { mu.RUnlock() }
 +// Generation requires the read or write lock.
 +func Generation() uint64 { return generation }
++
++// The executor owns concrete adapter knowledge. The tunnel never imports
++// adapters (which themselves depend on DNS and tunnel).
++type Snapshot struct {
++ Generation uint64
++ Root, Leaf C.Proxy
++ Validate func() bool
++ MatchesConnection func(C.PacketConn) bool
++}
++var snapshotFactory func(C.Proxy,C.Rule)*Snapshot
++func RegisterSnapshotFactory(f func(C.Proxy,C.Rule)*Snapshot) {
++ mu.Lock();defer mu.Unlock()
++ if snapshotFactory!=nil { panic("SR1010 snapshot factory already registered") }
++ snapshotFactory=f
++}
++// SnapshotLocked and CurrentLocked require the policy read or write lock.
++func SnapshotLocked(root C.Proxy, rule C.Rule)*Snapshot {
++ if snapshotFactory==nil{return nil};return snapshotFactory(root,rule)
++}
++func(s *Snapshot)CurrentLocked()bool {
++ return s!=nil && s.Generation==generation && s.Validate!=nil && s.Validate()
++}
 diff --git a/hub/executor/executor.go b/hub/executor/executor.go
 index 1ba8887..fc82238 100644
 --- a/hub/executor/executor.go
@@ -839,6 +864,114 @@ index 1ba8887..fc82238 100644
  }
  
  func initInnerTcp() {
+diff --git a/hub/executor/sr1010_pilot_binding.go b/hub/executor/sr1010_pilot_binding.go
+new file mode 100644
+index 0000000..b726c8a
+--- /dev/null
++++ b/hub/executor/sr1010_pilot_binding.go
+@@ -0,0 +1,26 @@
++package executor
++
++import (
++ "github.com/metacubex/mihomo/adapter/outbound"
++ "github.com/metacubex/mihomo/adapter/outboundgroup"
++ "github.com/metacubex/mihomo/component/sr1010policy"
++ C "github.com/metacubex/mihomo/constant"
++ "github.com/metacubex/mihomo/tunnel"
++)
++
++func init(){sr1010policy.RegisterSnapshotFactory(sr1010SnapshotPilot)}
++
++func sr1010SnapshotPilot(root C.Proxy,rule C.Rule)*sr1010policy.Snapshot {
++ if !tunnel.SR1010PilotPolicyCurrent(root,rule){return nil}
++ leaf,ok:=outboundgroup.SR1010PilotStaticUDPLeaf(root)
++ if !ok||tunnel.Proxies()[leaf.Name()]!=leaf{return nil}
++ concrete,ok:=outbound.SR1010FixedSOCKS5(leaf.Adapter());if !ok{return nil}
++ return &sr1010policy.Snapshot{Generation:sr1010policy.Generation(),Root:root,Leaf:leaf,
++  Validate:func()bool{
++   if !tunnel.SR1010PilotPolicyCurrent(root,rule)||tunnel.Proxies()[leaf.Name()]!=leaf{return false}
++   now,ok:=outboundgroup.SR1010PilotStaticUDPLeaf(root);if !ok||now!=leaf{return false}
++   current,ok:=outbound.SR1010FixedSOCKS5(now.Adapter());return ok&&current==concrete
++  },
++  MatchesConnection:func(raw C.PacketConn)bool{return outbound.SR1010SOCKS5ConnectionMatches(raw,concrete)},
++ }
++}
+diff --git a/hub/executor/sr1010_policy_binding_test.go b/hub/executor/sr1010_policy_binding_test.go
+new file mode 100644
+index 0000000..c2fd565
+--- /dev/null
++++ b/hub/executor/sr1010_policy_binding_test.go
+@@ -0,0 +1,70 @@
++package executor
++
++import (
++	"context"
++	"encoding/binary"
++	"io"
++	"net"
++	"net/netip"
++	"testing"
++	"time"
++	"github.com/metacubex/mihomo/adapter"
++	"github.com/metacubex/mihomo/component/sr1010policy"
++	C "github.com/metacubex/mihomo/constant"
++	RC "github.com/metacubex/mihomo/rules/common"
++	"github.com/metacubex/mihomo/transport/socks5"
++ T "github.com/metacubex/mihomo/tunnel"
++)
++
++// Real UDP ASSOCIATE handshake and UDP receiver, independent of chain strings.
++func sr1010SOCKSUDP(t *testing.T) (int, <-chan []byte) {
++	t.Helper()
++	u,err:=net.ListenUDP("udp4",&net.UDPAddr{IP:net.IPv4(127,0,0,1)});if err!=nil{t.Fatal(err)}
++	l,err:=net.ListenTCP("tcp4",&net.TCPAddr{IP:net.IPv4(127,0,0,1)});if err!=nil{t.Fatal(err)}
++	got:=make(chan []byte,1);peerDone:=make(chan struct{})
++	t.Cleanup(func(){_ = l.Close();_ = u.Close()})
++	go func(){
++		defer close(peerDone)
++		c,e:=l.AcceptTCP();if e!=nil{return};defer c.Close()
++		_ = c.SetDeadline(time.Now().Add(4*time.Second))
++		hello:=make([]byte,3);if _,e=io.ReadFull(c,hello);e!=nil||string(hello)!="\x05\x01\x00"{return}
++		if _,e=c.Write([]byte{5,0});e!=nil{return}
++		req:=make([]byte,10);if _,e=io.ReadFull(c,req);e!=nil||req[1]!=3{return}
++		reply:=[]byte{5,0,0,1,127,0,0,1,0,0};binary.BigEndian.PutUint16(reply[8:],uint16(u.LocalAddr().(*net.UDPAddr).Port))
++		if _,e=c.Write(reply);e!=nil{return}
++		_,_=io.Copy(io.Discard,c)
++	}()
++	go func(){buf:=make([]byte,2048);_ = u.SetReadDeadline(time.Now().Add(4*time.Second));n,_,e:=u.ReadFromUDP(buf);if e==nil{got<-append([]byte(nil),buf[:n]...)}}()
++	t.Cleanup(func(){select{case <-peerDone:case <-time.After(5*time.Second):t.Error("SOCKS association did not close")}})
++	return l.Addr().(*net.TCPAddr).Port,got
++}
++
++func TestSR1010ConnectedIdentityAndGeneration(t *testing.T) {
++	port,got:=sr1010SOCKSUDP(t)
++	makeProxy:=func() C.Proxy {p,e:=adapter.ParseProxy(map[string]any{"type":"socks5","name":"leaf","server":"127.0.0.1","port":port,"udp":true});if e!=nil{t.Fatal(e)};return p}
++	p:=makeProxy();rule:=RC.NewMatch("leaf")
++	oldP,oldPD,oldR,oldRP,oldMode:=T.Proxies(),T.Providers(),T.Rules(),T.RuleProviders(),T.Mode()
++	live:=map[string]C.Proxy{"leaf":p};T.UpdateProxies(live,nil);T.UpdateRules([]C.Rule{rule},nil,nil);T.SetMode(T.Rule)
++	t.Cleanup(func(){T.UpdateProxies(oldP,oldPD);T.UpdateRules(oldR,nil,oldRP);T.SetMode(oldMode)})
++ takeSnapshot:=func(root C.Proxy,r C.Rule)*sr1010policy.Snapshot{sr1010policy.RLock();defer sr1010policy.RUnlock();return sr1010SnapshotPilot(root,r)}
++ current:=func(b *sr1010policy.Snapshot,pc C.PacketConn)bool{sr1010policy.RLock();defer sr1010policy.RUnlock();return b.CurrentLocked()&&b.MatchesConnection(pc)}
++	b:=takeSnapshot(p,rule);if b==nil{t.Fatal("real parsed node rejected")}
++	m:=&C.Metadata{NetWork:C.UDP,Type:C.TUN,SrcIP:netip.MustParseAddr("192.0.2.20"),SrcPort:41010,DstIP:netip.MustParseAddr("198.51.100.111"),DstPort:41011}
++	ctx,cancel:=context.WithTimeout(context.Background(),3*time.Second);defer cancel()
++	pc,err:=p.ListenPacketContext(ctx,m);if err!=nil{t.Fatal(err)};defer pc.Close()
++	if !current(b,pc){t.Fatal("actual connected leaf was not recognized")}
++	data:=append([]byte{0,1,0,0,0x21,0x12,0xa4,0x42},make([]byte,12)...)
++	if n,e:=pc.WriteTo(data,net.UDPAddrFromAddrPort(m.AddrPort()));e!=nil||n!=len(data){t.Fatal(n,e)}
++	select{case wire:=<-got:
++		addr,payload,e:=socks5.DecodeUDPPacket(wire)
++		if e!=nil||addr.String()!=m.RemoteAddress()||string(payload)!=string(data){t.Fatalf("independent SOCKS UDP receiver mismatch: %s %x %v",addr,payload,e)}
++	case <-time.After(3*time.Second):t.Fatal("independent receiver got no UDP")}
++	// Same public name, distinct real object cannot inherit the live socket.
++	live["leaf"]=makeProxy()
++	if current(b,pc){t.Fatal("same-name replacement retained authority")}
++	live["leaf"]=p
++	if !current(b,pc){t.Fatal("fixture restore failed")}
++	sr1010policy.BeginPublication();sr1010policy.EndPublication()
++	if current(b,pc){t.Fatal("publication revived an old generation")}
++	if takeSnapshot(live["leaf"],RC.NewMatch("leaf"))!=nil{t.Fatal("same-string different rule accepted")}
++}
 diff --git a/hub/executor/sr1010_publication_test.go b/hub/executor/sr1010_publication_test.go
 new file mode 100644
 index 0000000..e67f845
@@ -1413,148 +1546,43 @@ index 0000000..4bd9b63
 +func sr1010GuestChallenge(*sr1010ReceiptConn, C.UDPPacket, *net.UDPAddr, [32]byte) func() { return nil }
 diff --git a/tunnel/sr1010_policy_binding.go b/tunnel/sr1010_policy_binding.go
 new file mode 100644
-index 0000000..627227f
+index 0000000..dc9f416
 --- /dev/null
 +++ b/tunnel/sr1010_policy_binding.go
-@@ -0,0 +1,58 @@
+@@ -0,0 +1,34 @@
 +package tunnel
 +
 +import (
-+	"reflect"
-+	"github.com/metacubex/mihomo/adapter"
-+	"github.com/metacubex/mihomo/adapter/outbound"
-+	"github.com/metacubex/mihomo/adapter/outboundgroup"
-+	"github.com/metacubex/mihomo/component/sr1010policy"
-+	C "github.com/metacubex/mihomo/constant"
++ "reflect"
++ "github.com/metacubex/mihomo/component/sr1010policy"
++ C "github.com/metacubex/mihomo/constant"
 +)
 +
-+// This is a revocable userspace identity, not a production authorization.
-+// Native same-file/full-read/flow/generation evidence remains mandatory.
-+type sr1010PolicyBinding struct {
-+	generation uint64
-+	root C.Proxy
-+	leaf *adapter.Proxy
-+	concrete *outbound.Socks5
-+	rule C.Rule
++type sr1010PolicyBinding struct { snapshot *sr1010policy.Snapshot; leaf C.Proxy }
++
++func sr1010SnapshotPolicyLocked(root C.Proxy,rule C.Rule)*sr1010PolicyBinding {
++ s:=sr1010policy.SnapshotLocked(root,rule)
++ if s==nil||s.Leaf==nil||s.MatchesConnection==nil||!s.CurrentLocked(){return nil}
++ return &sr1010PolicyBinding{snapshot:s,leaf:s.Leaf}
++}
++func(b *sr1010PolicyBinding)currentLocked()bool {return b!=nil&&b.snapshot.CurrentLocked()}
++func(b *sr1010PolicyBinding)current(raw C.PacketConn)bool {
++ sr1010policy.RLock();defer sr1010policy.RUnlock()
++ return b.currentLocked()&&b.snapshot.MatchesConnection(raw)
 +}
 +
-+func sr1010SnapshotPolicy(root C.Proxy, rule C.Rule) *sr1010PolicyBinding {
-+	sr1010policy.RLock(); defer sr1010policy.RUnlock()
-+	return sr1010SnapshotPolicyLocked(root, rule)
-+}
-+
-+func sr1010SnapshotPolicyLocked(root C.Proxy, rule C.Rule) *sr1010PolicyBinding {
-+	if root == nil || rule == nil || !reflect.TypeOf(root).Comparable() || !reflect.TypeOf(rule).Comparable() { return nil }
-+	configMux.RLock(); defer configMux.RUnlock()
-+	if mode != Rule || len(ruleProviders) != 0 || len(subRules) != 0 || proxies[root.Name()] != root || rule.Adapter() != root.Name() { return nil }
-+	if !sr1010RuleCurrentLocked(rule) { return nil }
-+	leaf, ok := outboundgroup.SR1010PilotStaticUDPLeaf(root)
-+	if !ok || proxies[leaf.Name()] != leaf { return nil }
-+	concrete, ok := outbound.SR1010FixedSOCKS5(leaf.Adapter())
-+	if !ok { return nil }
-+	return &sr1010PolicyBinding{generation: sr1010policy.Generation(), root: root, leaf: leaf, concrete: concrete, rule: rule}
-+}
-+
-+func sr1010RuleCurrentLocked(want C.Rule) bool {
-+	for _, rule := range rules {
-+		if reflect.TypeOf(rule) == reflect.TypeOf(want) && rule == want {
-+			if w, ok := rule.(C.RuleWrapper); ok && w.IsDisabled() { return false }
-+			return true
-+		}
-+	}
-+	return false
-+}
-+
-+func (b *sr1010PolicyBinding) currentLocked() bool {
-+	if b == nil || b.generation != sr1010policy.Generation() { return false }
-+	now := sr1010SnapshotPolicyLocked(b.root, b.rule)
-+	return now != nil && now.leaf == b.leaf && now.concrete == b.concrete
-+}
-+
-+func (b *sr1010PolicyBinding) current(raw C.PacketConn) bool {
-+	sr1010policy.RLock(); defer sr1010policy.RUnlock()
-+	return b.currentLocked() && outbound.SR1010SOCKS5ConnectionMatches(raw, b.concrete)
-+}
-diff --git a/tunnel/sr1010_policy_binding_test.go b/tunnel/sr1010_policy_binding_test.go
-new file mode 100644
-index 0000000..2caccd7
---- /dev/null
-+++ b/tunnel/sr1010_policy_binding_test.go
-@@ -0,0 +1,75 @@
-+package tunnel
-+
-+import (
-+	"context"
-+	"crypto/sha256"
-+	"encoding/binary"
-+	"io"
-+	"net"
-+	"net/netip"
-+	"testing"
-+	"time"
-+	"github.com/metacubex/mihomo/adapter"
-+	"github.com/metacubex/mihomo/component/sr1010policy"
-+	C "github.com/metacubex/mihomo/constant"
-+	RC "github.com/metacubex/mihomo/rules/common"
-+	"github.com/metacubex/mihomo/transport/socks5"
-+)
-+
-+type sr1010ActualPacket struct{ C.PacketAdapter; body []byte; m *C.Metadata }
-+func (p *sr1010ActualPacket) Data() []byte { return p.body }
-+func (p *sr1010ActualPacket) Metadata() *C.Metadata { return p.m }
-+
-+// Real UDP ASSOCIATE handshake and UDP receiver, independent of chain strings.
-+func sr1010SOCKSUDP(t *testing.T) (int, <-chan []byte) {
-+	t.Helper()
-+	u,err:=net.ListenUDP("udp4",&net.UDPAddr{IP:net.IPv4(127,0,0,1)});if err!=nil{t.Fatal(err)}
-+	l,err:=net.ListenTCP("tcp4",&net.TCPAddr{IP:net.IPv4(127,0,0,1)});if err!=nil{t.Fatal(err)}
-+	got:=make(chan []byte,1);peerDone:=make(chan struct{})
-+	t.Cleanup(func(){_ = l.Close();_ = u.Close()})
-+	go func(){
-+		defer close(peerDone)
-+		c,e:=l.AcceptTCP();if e!=nil{return};defer c.Close()
-+		_ = c.SetDeadline(time.Now().Add(4*time.Second))
-+		hello:=make([]byte,3);if _,e=io.ReadFull(c,hello);e!=nil||string(hello)!="\x05\x01\x00"{return}
-+		if _,e=c.Write([]byte{5,0});e!=nil{return}
-+		req:=make([]byte,10);if _,e=io.ReadFull(c,req);e!=nil||req[1]!=3{return}
-+		reply:=[]byte{5,0,0,1,127,0,0,1,0,0};binary.BigEndian.PutUint16(reply[8:],uint16(u.LocalAddr().(*net.UDPAddr).Port))
-+		if _,e=c.Write(reply);e!=nil{return}
-+		_,_=io.Copy(io.Discard,c)
-+	}()
-+	go func(){buf:=make([]byte,2048);_ = u.SetReadDeadline(time.Now().Add(4*time.Second));n,_,e:=u.ReadFromUDP(buf);if e==nil{got<-append([]byte(nil),buf[:n]...)}}()
-+	t.Cleanup(func(){select{case <-peerDone:case <-time.After(5*time.Second):t.Error("SOCKS association did not close")}})
-+	return l.Addr().(*net.TCPAddr).Port,got
-+}
-+
-+func TestSR1010ConnectedIdentityAndGeneration(t *testing.T) {
-+	port,got:=sr1010SOCKSUDP(t)
-+	makeProxy:=func() C.Proxy {p,e:=adapter.ParseProxy(map[string]any{"type":"socks5","name":"leaf","server":"127.0.0.1","port":port,"udp":true});if e!=nil{t.Fatal(e)};return p}
-+	p:=makeProxy();rule:=RC.NewMatch("leaf")
-+	oldP,oldR,oldRP,oldSub,oldMode:=proxies,rules,ruleProviders,subRules,mode
-+	proxies=map[string]C.Proxy{"leaf":p};rules=[]C.Rule{rule};ruleProviders=nil;subRules=nil;mode=Rule
-+	t.Cleanup(func(){proxies=oldP;rules=oldR;ruleProviders=oldRP;subRules=oldSub;mode=oldMode})
-+	b:=sr1010SnapshotPolicy(p,rule);if b==nil{t.Fatal("real parsed node rejected")}
-+	m:=&C.Metadata{NetWork:C.UDP,Type:C.TUN,SrcIP:netip.MustParseAddr("192.0.2.20"),SrcPort:41010,DstIP:netip.MustParseAddr("198.51.100.111"),DstPort:41011}
-+	ctx,cancel:=context.WithTimeout(context.Background(),3*time.Second);defer cancel()
-+	pc,err:=p.ListenPacketContext(ctx,m);if err!=nil{t.Fatal(err)};defer pc.Close()
-+	if !b.current(pc){t.Fatal("actual connected leaf was not recognized")}
-+	data:=append([]byte{0,1,0,0,0x21,0x12,0xa4,0x42},make([]byte,12)...)
-+	packet:=&sr1010ActualPacket{body:data,m:m};sum:=sha256.Sum256(data)
-+	bound:=sr1010BindOutbound(packet,m,m,p,rule,pc,pc,sum,b)
-+	if _,ok:=bound.(*sr1010ReceiptConn);!ok{t.Fatal("actual leaf not bound")}
-+	if n,e:=sr1010WriteOutbound(packet,bound,net.UDPAddrFromAddrPort(m.AddrPort()));e!=nil||n!=len(data){t.Fatal(n,e)}
-+	select{case wire:=<-got:
-+		addr,payload,e:=socks5.DecodeUDPPacket(wire)
-+		if e!=nil||addr.String()!=m.RemoteAddress()||string(payload)!=string(data){t.Fatalf("independent SOCKS UDP receiver mismatch: %s %x %v",addr,payload,e)}
-+	case <-time.After(3*time.Second):t.Fatal("independent receiver got no UDP")}
-+	// Same public name, distinct real object cannot inherit the live socket.
-+	proxies["leaf"]=makeProxy()
-+	if b.current(pc){t.Fatal("same-name replacement retained authority")}
-+	proxies["leaf"]=p
-+	if !b.current(pc){t.Fatal("fixture restore failed")}
-+	sr1010policy.BeginPublication();sr1010policy.EndPublication()
-+	if b.current(pc){t.Fatal("publication revived an old generation")}
-+	if sr1010SnapshotPolicy(proxies["leaf"],RC.NewMatch("leaf"))!=nil{t.Fatal("same-string different rule accepted")}
++// Called under the shared policy lock. Does not resolve or dial a node.
++func SR1010PilotPolicyCurrent(root C.Proxy,want C.Rule)bool {
++ if root==nil||want==nil||!reflect.TypeOf(root).Comparable()||!reflect.TypeOf(want).Comparable(){return false}
++ configMux.RLock();defer configMux.RUnlock()
++ if mode!=Rule||len(ruleProviders)!=0||len(subRules)!=0||proxies[root.Name()]!=root||want.Adapter()!=root.Name(){return false}
++ for _,rule:=range rules {
++  if reflect.TypeOf(rule)==reflect.TypeOf(want)&&rule==want {
++   if w,ok:=rule.(C.RuleWrapper);ok&&w.IsDisabled(){return false}
++   return true
++  }
++ }
++ return false
 +}
 diff --git a/tunnel/sr1010_receipt.go b/tunnel/sr1010_receipt.go
 new file mode 100644

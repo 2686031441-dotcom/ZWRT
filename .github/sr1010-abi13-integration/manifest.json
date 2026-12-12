@@ -2,8 +2,8 @@
   "schema": 1,
   "source_commit": "35c819cf53f9d84e88ee542c8301fb35ae076c81",
   "base_sha256": "1a620c53b03c52edafac8b25d07e4454757349dd404600540cc9b80029a06c00",
-  "overlay_sha256": "1ed1e5606a89d9d01aa7d0b953b1905abed5303b7511cb26b384ba4f245a0554",
-  "reviewable_patch_sha256": "d87af1229c4e0bce1dbe415697319f77cc9e5e5f31fca9a3dec018f0fdacc7ff",
+  "overlay_sha256": "fe985761d278f9ac5688642f40f3a03e685c6cbf774dffa7c87eda7d17d4970c",
+  "reviewable_patch_sha256": "67459182fa372ff3d030a7386829d5254534e1da85c49ced486f1eba82b90810",
   "files": [
     {
       "path": "overlay/adapter/outbound/base.go",
@@ -67,13 +67,23 @@
     },
     {
       "path": "overlay/component/sr1010policy/gate.go",
-      "bytes": 613,
-      "sha256": "ee4d93552dd0b9a2efd9f1b464022b43bd1e3c69fa303ace69b2f4a3456e48eb"
+      "bytes": 1491,
+      "sha256": "0406a44144fd9ecc7c23ff5a1babef9d185e0f3aa83aa149d277b501bc6250ab"
     },
     {
       "path": "overlay/hub/executor/executor.go",
       "bytes": 18417,
       "sha256": "438f0a4800e6922a2c4be5af51d01003f9332859bbedeb4e37149b30b8c09697"
+    },
+    {
+      "path": "overlay/hub/executor/sr1010_pilot_binding.go",
+      "bytes": 1166,
+      "sha256": "476cb38b985fe08eaaf07e16d8568efff7e7b193cc3f2419631008c0c0c3d626"
+    },
+    {
+      "path": "overlay/hub/executor/sr1010_policy_binding_test.go",
+      "bytes": 4041,
+      "sha256": "cfd48bb6baf9216f01701ccca481fd12e48140870a37c16a7a171161e16433e5"
     },
     {
       "path": "overlay/hub/executor/sr1010_publication_test.go",
@@ -132,13 +142,8 @@
     },
     {
       "path": "overlay/tunnel/sr1010_policy_binding.go",
-      "bytes": 2218,
-      "sha256": "ed542e12831f7061880c9d1e16f4a8b397c96f45b6125bf3f98e0dcf4862f89f"
-    },
-    {
-      "path": "overlay/tunnel/sr1010_policy_binding_test.go",
-      "bytes": 4112,
-      "sha256": "c37d9d9c516c1b1a597d8db12856cbdee0629b9286f4f51b86a1726d0117c0e1"
+      "bytes": 1356,
+      "sha256": "dfe13681da23438b23895ff85b20610c4c3020bf119e74d700aaed521842598a"
     },
     {
       "path": "overlay/tunnel/sr1010_receipt.go",
