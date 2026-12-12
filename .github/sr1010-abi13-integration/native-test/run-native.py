@@ -9,7 +9,7 @@ for f in manifest['downloads']:
  assert len(b)==f['bytes'] and sha(b)==f['sha256'],f['path']
  p=runtime/f['path'];p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(b)
 image=gzip.decompress(b''.join((runtime/f).read_bytes() for f in manifest['kernel_parts']))
-assert sha(image)=='0cdb048e36b790d305a975134a404e070f06c7a528745a6d05e3d08873533772'
+assert sha(image)==manifest['kernel_raw_sha256']
 (runtime/'Image').write_bytes(image)
 subprocess.run(['aarch64-linux-gnu-gcc','-O2','-static','-o',str(runtime/'probe'),str(package/'probe-integration.c')],check=True)
 subprocess.run(['go','run',str(package/'cache-seed.go'),str(runtime/'cache.db')],cwd=root/'prism-source',check=True)

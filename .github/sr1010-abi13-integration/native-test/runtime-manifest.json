@@ -15,10 +15,9 @@
     "Image.qemu-arm64.gz.part012",
     "Image.qemu-arm64.gz.part013",
     "Image.qemu-arm64.gz.part014",
-    "Image.qemu-arm64.gz.part015",
-    "Image.qemu-arm64.gz.part016"
+    "Image.qemu-arm64.gz.part015"
   ],
-  "kernel_raw_sha256": "0cdb048e36b790d305a975134a404e070f06c7a528745a6d05e3d08873533772",
+  "kernel_raw_sha256": "e96568f8199a9d1ab4f6924d500d6a28176c17ef074009a24e26b4a300584f65",
   "downloads": [
     {
       "path": "guest-base.cpio.gz",
@@ -38,85 +37,81 @@
     {
       "path": "Image.qemu-arm64.gz.part001",
       "bytes": 524288,
-      "sha256": "ec92c07acbc7aeb30666a121f490aa9040e59e4025472c17e6e4f9a760cc03aa"
+      "sha256": "a13519759f5246e433ae63bf38c8eb72cfa4c3f68fe4ff5a6a22d3654e2a0f35"
     },
     {
       "path": "Image.qemu-arm64.gz.part002",
       "bytes": 524288,
-      "sha256": "e70b488edc848b0742d43d7e854d464b2a53b51cb2e263d1faade7c1c3826c19"
+      "sha256": "c547636e033cfa7ecd3843b5b638d739a5398b14086135b51dfc849623de9bc9"
     },
     {
       "path": "Image.qemu-arm64.gz.part003",
       "bytes": 524288,
-      "sha256": "621fa30b377e9bd61c90f049fd14b6bcccdda230078aee002c00bdf4974c5f8e"
+      "sha256": "feb730681a5b5428b3317fadb902d2e2069452f1dd78dd5f5032e5b700739e32"
     },
     {
       "path": "Image.qemu-arm64.gz.part004",
       "bytes": 524288,
-      "sha256": "bc273abb6f6401235654c27a3b4ca3d304c0eb8d4309f6a1c46b40307ec9ade0"
+      "sha256": "2b34ac35745e8bcae73ea6a817fa081cffcc56a7578bace1c7d96512fe1874b6"
     },
     {
       "path": "Image.qemu-arm64.gz.part005",
       "bytes": 524288,
-      "sha256": "d35198a4325681747e248ab03cb8fb0a266445aa9cd8c37b5fb68b71d536a8ed"
+      "sha256": "b25b6be36d097ed7adbcc339539136529ec0f3d5ca7c15ec6fe3236c3fabbf7c"
     },
     {
       "path": "Image.qemu-arm64.gz.part006",
       "bytes": 524288,
-      "sha256": "4ac81429fb7d8aeead667047d79a26fd13476809b9dd5bd25248740f8ee21147"
+      "sha256": "2e56858f749f8b55587967be1bba1ba023f3a455a17d33487aa8a9593d15b640"
     },
     {
       "path": "Image.qemu-arm64.gz.part007",
       "bytes": 524288,
-      "sha256": "5d3387f62749776ca1549a079094f9910d673aed174140da34dcc1dd236a2591"
+      "sha256": "ad2b01a4ce2864af49a954e5f36e4837be7d3e2fd4acac31058abdc1a3277f39"
     },
     {
       "path": "Image.qemu-arm64.gz.part008",
       "bytes": 524288,
-      "sha256": "b6f9b2dbdc1340041c02bbd29e3264dcc90ab567aea885c015ae9cea14f6cca2"
+      "sha256": "78171aaace745549865ba501ad1ffe3006046f849dbab68bdad535c3d0eb2c19"
     },
     {
       "path": "Image.qemu-arm64.gz.part009",
       "bytes": 524288,
-      "sha256": "e4e797391a2a8c54b9fba2a36700b91a7e00a883bbfd9b0e9b1549da9c950168"
+      "sha256": "a86a6a2dedee26ab8416ea3ec0704e05354212cdd6e499424da926ceb39d9196"
     },
     {
       "path": "Image.qemu-arm64.gz.part010",
       "bytes": 524288,
-      "sha256": "3d397ebe4e9472df476f785e1750b77b0cf27071d3535292074f0346ee574659"
+      "sha256": "be06215b75b3dd13e899edabfe815ce19fa5f4457e266d86b13a7fea43d51614"
     },
     {
       "path": "Image.qemu-arm64.gz.part011",
       "bytes": 524288,
-      "sha256": "2b56bed411205a8d77bc90d8223ee670ee96e9188e67012e3c81ce33a30e1b63"
+      "sha256": "25dce5632bc664192ca0e82a315d1c3d3172bfc6f2b584dca212d62eea5e31a8"
     },
     {
       "path": "Image.qemu-arm64.gz.part012",
       "bytes": 524288,
-      "sha256": "c435b5ce80addc91fd825b63e52134b14533a202d061c579488836a8ce87a02c"
+      "sha256": "ff21bdf37958be2c3c4f6271df6c22c6d1fc3dd96c6bddaf42abdf845bc5b39d"
     },
     {
       "path": "Image.qemu-arm64.gz.part013",
       "bytes": 524288,
-      "sha256": "4a13477e2795760b2761f6fdf17652ab513ddb353dbb97650bd33fce2961865c"
+      "sha256": "bfb21dda0cf99e9d07f909f45874f587a5d742e6949e0170a7d7662a08858165"
     },
     {
       "path": "Image.qemu-arm64.gz.part014",
       "bytes": 524288,
-      "sha256": "49e15d65c70036f12efc91b65a4821c93973f76dd0276c5d0fa8239668a3b465"
+      "sha256": "d37f71ea5f9248b0942ae7328b780e5eb81287a780c71132414f1849e920b460"
     },
     {
       "path": "Image.qemu-arm64.gz.part015",
-      "bytes": 524288,
-      "sha256": "edd895d92bd129ea78e8a959ca59215010f059b3f9476ff320c5ccc3cc02d981"
-    },
-    {
-      "path": "Image.qemu-arm64.gz.part016",
-      "bytes": 215641,
-      "sha256": "09517f650b2be890612c556897269335e7c2753b47115bcfe1d3dd96332d990e"
+      "bytes": 405813,
+      "sha256": "3f0a2ec3bf54e5f35af9d19ae1bcc945ea5f06a2a14046ada86fda97d83d9649"
     }
   ],
   "isolated_QEMU_only": true,
   "physical_NPU_tested": false,
-  "commit": "e8a0b8389d2af437106796debf69c831c94ef532"
+  "TUN_module_image": true,
+  "commit": "5fff8ce7bfbbe5829114ce2b74d75731d34d34f9"
 }

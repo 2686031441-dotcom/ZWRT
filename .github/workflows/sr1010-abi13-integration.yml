@@ -75,12 +75,12 @@ jobs:
           cp build-record/input-manifest.json lab-artifacts/
           tar -czf lab-artifacts/integrated-source-overlays.tar.gz -C integration-input .
       - name: Install disconnected ARM64 QEMU test tools
-        if: github.event_name == 'workflow_dispatch' && inputs.run_native
+        if: github.event_name == 'push' || inputs.run_native
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends qemu-system-arm gcc-aarch64-linux-gnu libc6-dev-arm64-cross
       - name: Test combined ABI13 native reader and publication guards
-        if: github.event_name == 'workflow_dispatch' && inputs.run_native
+        if: github.event_name == 'push' || inputs.run_native
         run: python3 .github/sr1010-abi13-integration/native-test/run-native.py
       - name: Upload laboratory cores and source overlays
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
