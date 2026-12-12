@@ -23,8 +23,8 @@ assert digest(base)==manifest['base_sha256'],'Base archive mismatch'
 source=root/'prism-source';source.mkdir(exist_ok=True);extract(base,source,True)
 patch=package/'prism-35c819c-integration.patch'
 assert digest(patch.read_bytes())==manifest['reviewable_patch_sha256']
-subprocess.run(['git','apply','--check',str(patch)],cwd=source,check=True)
-subprocess.run(['git','apply',str(patch)],cwd=source,check=True)
+subprocess.run(['git','apply','--directory=prism-source','--check',str(patch)],cwd=root,check=True)
+subprocess.run(['git','apply','--directory=prism-source',str(patch)],cwd=root,check=True)
 overlay=base64.b64decode((package/'overlay.tar.gz.b64').read_text(),validate=False)
 assert digest(overlay)==manifest['overlay_sha256'],'Overlay archive mismatch'
 work=root/'integration-input';work.mkdir(exist_ok=True);extract(overlay,work)
