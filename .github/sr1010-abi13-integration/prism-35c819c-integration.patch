@@ -1,0 +1,1839 @@
+diff --git a/adapter/outbound/base.go b/adapter/outbound/base.go
+index d6942ba..9e367cb 100644
+--- a/adapter/outbound/base.go
++++ b/adapter/outbound/base.go
+@@ -296,6 +296,7 @@ func NewConn(c net.Conn, a C.ProxyAdapter) C.Conn {
+ }
+ 
+ type packetConn struct {
++	origin *Socks5
+ 	N.EnhancePacketConn
+ 	chain       C.Chain
+ 	pdChain     C.Chain
+@@ -361,7 +362,8 @@ func NewPacketConn(pc net.PacketConn, a ProxyAdapter) C.PacketConn {
+ 	default:
+ 		epc = N.NewDeadlineEnhancePacketConn(epc) // most conn from outbound can't handle readDeadline correctly
+ 	}
+-	cpc := &packetConn{epc, nil, nil, a.Name(), utils.NewUUIDV4().String(), a.Addr(), a.ResolveUDP}
++	creator, _ := a.(*Socks5)
++	cpc := &packetConn{creator, epc, nil, nil, a.Name(), utils.NewUUIDV4().String(), a.Addr(), a.ResolveUDP}
+ 	cpc.AppendToChains(a)
+ 	return cpc
+ }
+diff --git a/adapter/outbound/socks5.go b/adapter/outbound/socks5.go
+index 84dcc15..5ac95b6 100644
+--- a/adapter/outbound/socks5.go
++++ b/adapter/outbound/socks5.go
+@@ -225,10 +225,13 @@ func (uc *socksPacketConn) WriteTo(b []byte, addr net.Addr) (n int, err error) {
+ 	if err != nil {
+ 		return
+ 	}
+-	_, err = uc.PacketConn.WriteTo(packet, uc.rAddr)
++	wire, err := uc.PacketConn.WriteTo(packet, uc.rAddr)
+ 	if err != nil {
+ 		return 0, err
+ 	}
++	if wire != len(packet) {
++		return 0, io.ErrShortWrite
++	}
+ 	return len(b), nil
+ }
+ 
+diff --git a/adapter/outbound/sr1010_connected_scope.go b/adapter/outbound/sr1010_connected_scope.go
+new file mode 100644
+index 0000000..72fede7
+--- /dev/null
++++ b/adapter/outbound/sr1010_connected_scope.go
+@@ -0,0 +1,18 @@
++package outbound
++
++import C "github.com/metacubex/mihomo/constant"
++
++// Only the parser's known lifetime wrapper is transparent here. Never infer
++// concrete identity by calling Unwrap on arbitrary adapters or groups.
++func SR1010FixedSOCKS5(a C.ProxyAdapter) (*Socks5, bool) {
++	if known, ok := a.(*autoCloseProxyAdapter); ok && known != nil { a = known.ProxyAdapter }
++	s, ok := a.(*Socks5)
++	return s, ok && s != nil && s.SR1010HasFixedUDPPilotEndpoint()
++}
++
++// The actual creator is recorded by NewPacketConn at successful dial time.
++// Public chain names or a same-name replacement cannot satisfy this check.
++func SR1010SOCKS5ConnectionMatches(c C.PacketConn, expected *Socks5) bool {
++	pc, ok := c.(*packetConn)
++	return ok && pc != nil && expected != nil && pc.origin == expected
++}
+diff --git a/adapter/outbound/sr1010_pilot_socks_scope.go b/adapter/outbound/sr1010_pilot_socks_scope.go
+new file mode 100644
+index 0000000..1f8e38f
+--- /dev/null
++++ b/adapter/outbound/sr1010_pilot_socks_scope.go
+@@ -0,0 +1,17 @@
++package outbound
++
++import "net/netip"
++
++// SR1010HasFixedUDPPilotEndpoint is a shape check for the first fixed pilot,
++// not proof that a socket connected or that a packet left the machine.
++func (ss *Socks5) SR1010HasFixedUDPPilotEndpoint() bool {
++	if ss == nil || ss.option == nil || !ss.SupportUDP() {
++		return false
++	}
++	o := ss.option
++	if o.ProviderName != "" || o.DialerProxy != "" || o.DialerForAPI != nil || o.Port < 1 || o.Port > 65535 {
++		return false
++	}
++	ip, err := netip.ParseAddr(o.Server)
++	return err == nil && ip.Zone() == "" && !ip.IsUnspecified() && !ip.IsMulticast()
++}
+diff --git a/adapter/outbound/sr1010_socks_write_test.go b/adapter/outbound/sr1010_socks_write_test.go
+new file mode 100644
+index 0000000..82805b7
+--- /dev/null
++++ b/adapter/outbound/sr1010_socks_write_test.go
+@@ -0,0 +1,22 @@
++package outbound
++
++import (
++	"errors"
++	"io"
++	"net"
++	"testing"
++)
++
++type sr1010ShortUDP struct{ net.PacketConn }
++
++func (sr1010ShortUDP) WriteTo(b []byte, _ net.Addr) (int, error) {
++	return len(b) - 1, nil
++}
++
++func TestSR1010SOCKSShortWireWriteNotSuccess(t *testing.T) {
++	c := &socksPacketConn{PacketConn: sr1010ShortUDP{}, rAddr: &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 1234}}
++	n, err := c.WriteTo([]byte("test"), &net.UDPAddr{IP: net.IPv4(192, 0, 2, 1), Port: 53})
++	if n != 0 || !errors.Is(err, io.ErrShortWrite) {
++		t.Fatalf("short datagram not rejected: %d %v", n, err)
++	}
++}
+diff --git a/adapter/outboundgroup/fallback.go b/adapter/outboundgroup/fallback.go
+index 98aaf20..29f7d48 100644
+--- a/adapter/outboundgroup/fallback.go
++++ b/adapter/outboundgroup/fallback.go
+@@ -19,7 +19,7 @@ type Fallback struct {
+ 	*GroupBase
+ 	disableUDP     bool
+ 	testUrl        string
+-	selected       string
++	selected       manualSelection
+ 	expectedStatus string
+ }
+ 
+@@ -89,7 +89,7 @@ func (f *Fallback) MarshalJSON() ([]byte, error) {
+ 		"all":            all,
+ 		"testUrl":        f.testUrl,
+ 		"expectedStatus": f.expectedStatus,
+-		"fixed":          f.selected,
++		"fixed":          f.ManualSelection(),
+ 		"hidden":         f.Hidden(),
+ 		"icon":           f.Icon(),
+ 		"emptyFallback":  f.EmptyFallback().Name(),
+@@ -105,16 +105,18 @@ func (f *Fallback) Unwrap(metadata *C.Metadata, touch bool) C.Proxy {
+ func (f *Fallback) findAliveProxy(touch bool) C.Proxy {
+ 	proxies := f.GetProxies(touch)
+ 	for _, proxy := range proxies {
+-		if len(f.selected) == 0 {
++		selection := f.selected.value.Load()
++		name := selectionValue(selection)
++		if name == "" {
+ 			if proxy.AliveForTestUrl(f.testUrl) {
+ 				return proxy
+ 			}
+ 		} else {
+-			if proxy.Name() == f.selected {
++			if proxy.Name() == name {
+ 				if proxy.AliveForTestUrl(f.testUrl) {
+ 					return proxy
+ 				} else {
+-					f.selected = ""
++					f.selected.value.CompareAndSwap(selection, nil)
+ 				}
+ 			}
+ 		}
+@@ -136,7 +138,13 @@ func (f *Fallback) Set(name string) error {
+ 		return errors.New("proxy not exist")
+ 	}
+ 
+-	f.selected = name
++	f.selected.Set(name)
++	f.ProbeManualSelection(p)
++	return nil
++}
++
++// An optional network probe must not hold the config publication lock.
++func (f *Fallback) ProbeManualSelection(p C.Proxy) {
+ 	if !p.AliveForTestUrl(f.testUrl) {
+ 		ctx, cancel := context.WithTimeout(context.Background(), time.Millisecond*time.Duration(5000))
+ 		defer cancel()
+@@ -144,11 +152,12 @@ func (f *Fallback) Set(name string) error {
+ 		_, _ = p.URLTest(ctx, f.testUrl, expectedStatus)
+ 	}
+ 
+-	return nil
+ }
+ 
++func (f *Fallback) ManualSelection() string { return f.selected.String() }
++
+ func (f *Fallback) ForceSet(name string) {
+-	f.selected = name
++	f.selected.Set(name)
+ }
+ 
+ func (f *Fallback) Providers() []P.ProxyProvider {
+diff --git a/adapter/outboundgroup/selector.go b/adapter/outboundgroup/selector.go
+index 2fea750..0c5ce34 100644
+--- a/adapter/outboundgroup/selector.go
++++ b/adapter/outboundgroup/selector.go
+@@ -16,7 +16,7 @@ type SelectorOption struct {
+ type Selector struct {
+ 	*GroupBase
+ 	disableUDP bool
+-	selected   string
++	selected   manualSelection
+ 	testUrl    string
+ }
+ 
+@@ -83,7 +83,7 @@ func (s *Selector) Now() string {
+ func (s *Selector) Set(name string) error {
+ 	for _, proxy := range s.GetProxies(false) {
+ 		if proxy.Name() == name {
+-			s.selected = name
++			s.selected.Set(name)
+ 			return nil
+ 		}
+ 	}
+@@ -91,8 +91,10 @@ func (s *Selector) Set(name string) error {
+ 	return errors.New("proxy not exist")
+ }
+ 
++func (s *Selector) ManualSelection() string { return s.selected.String() }
++
+ func (s *Selector) ForceSet(name string) {
+-	s.selected = name
++	s.selected.Set(name)
+ }
+ 
+ // Unwrap implements C.ProxyAdapter
+@@ -102,8 +104,9 @@ func (s *Selector) Unwrap(metadata *C.Metadata, touch bool) C.Proxy {
+ 
+ func (s *Selector) selectedProxy(touch bool) C.Proxy {
+ 	proxies := s.GetProxies(touch)
++	selected := s.ManualSelection()
+ 	for _, proxy := range proxies {
+-		if proxy.Name() == s.selected {
++		if proxy.Name() == selected {
+ 			return proxy
+ 		}
+ 	}
+@@ -120,7 +123,7 @@ func (s *Selector) Proxies() []C.Proxy {
+ }
+ 
+ func NewSelector(option GroupCommonOption, selectorOption SelectorOption, emptyFallback C.Proxy, providers []P.ProxyProvider) (*Selector, error) {
+-	return &Selector{
++	s := &Selector{
+ 		GroupBase: NewGroupBase(GroupBaseOption{
+ 			Name:           option.Name,
+ 			Type:           C.Selector,
+@@ -134,8 +137,9 @@ func NewSelector(option GroupCommonOption, selectorOption SelectorOption, emptyF
+ 			EmptyFallback:  emptyFallback,
+ 			Providers:      providers,
+ 		}),
+-		selected:   selectorOption.DefaultSelected,
+ 		disableUDP: option.DisableUDP,
+ 		testUrl:    option.URL,
+-	}, nil
++	}
++	s.ForceSet(selectorOption.DefaultSelected)
++	return s, nil
+ }
+diff --git a/adapter/outboundgroup/sr1010_parser_scope_test.go b/adapter/outboundgroup/sr1010_parser_scope_test.go
+new file mode 100644
+index 0000000..c297930
+--- /dev/null
++++ b/adapter/outboundgroup/sr1010_parser_scope_test.go
+@@ -0,0 +1,21 @@
++package outboundgroup
++
++import (
++	"testing"
++	"github.com/metacubex/mihomo/adapter"
++)
++
++func TestSR1010ParsedStaticSOCKS5Scope(t *testing.T) {
++	for _, tc := range []struct{name, server string; udp, eligible bool}{
++		{"parser lifetime wrapper", "127.0.0.1", true, true},
++		{"hostname", "example.invalid", true, false},
++		{"UDP disabled", "127.0.0.1", false, false},
++	} {
++		t.Run(tc.name,func(t *testing.T){
++			p,err:=adapter.ParseProxy(map[string]any{"type":"socks5","name":"parsed","server":tc.server,"port":1080,"udp":tc.udp})
++			if err!=nil{t.Fatal(err)}
++			leaf,ok:=SR1010PilotStaticUDPLeaf(p)
++			if ok!=tc.eligible || (ok && leaf!=p){t.Fatalf("parsed identity: %v %v",ok,leaf)}
++		})
++	}
++}
+diff --git a/adapter/outboundgroup/sr1010_pilot_scope.go b/adapter/outboundgroup/sr1010_pilot_scope.go
+new file mode 100644
+index 0000000..ac4bd8f
+--- /dev/null
++++ b/adapter/outboundgroup/sr1010_pilot_scope.go
+@@ -0,0 +1,64 @@
++package outboundgroup
++
++import (
++	"github.com/metacubex/mihomo/adapter"
++	"github.com/metacubex/mihomo/adapter/outbound"
++	"github.com/metacubex/mihomo/adapter/provider"
++	C "github.com/metacubex/mihomo/constant"
++)
++
++// SR1010PilotStaticUDPLeaf limits the candidate's first pilot to a direct
++// static SOCKS5 leaf, or one explicit selector over configuration-owned
++// members. It is a preliminary scope filter, not an authorization.
++// Integration must serialize both selection and exact identity checks with
++// configuration publication, and bind the actual connected adapter object to
++// the same native flow and the same configuration generation.
++// Never call Unwrap on a dynamic group to infer a stable path.
++func SR1010PilotStaticUDPLeaf(root C.Proxy) (*adapter.Proxy, bool) {
++	wrapped, ok := root.(*adapter.Proxy)
++	if !ok || wrapped == nil {
++		return nil, false
++	}
++	if group, ok := wrapped.Adapter().(*Selector); ok {
++		if group == nil || group.disableUDP || len(group.providers) != 1 {
++			return nil, false
++		}
++		fixed, ok := group.providers[0].(*provider.CompatibleProvider)
++		if !ok || fixed == nil {
++			return nil, false
++		}
++		selection := group.ManualSelection()
++		if selection == "" {
++			return nil, false // no implicit first-member or empty-group fallback
++		}
++		var chosen C.Proxy
++		for _, p := range group.GetProxies(false) {
++			if p == nil || p.Name() != selection {
++				continue
++			}
++			if chosen != nil {
++				return nil, false // ambiguous exact name
++			}
++			chosen = p
++		}
++		if chosen == nil {
++			return nil, false
++		}
++		wrapped, ok = chosen.(*adapter.Proxy)
++		if !ok || wrapped == nil {
++			return nil, false
++		}
++		fallback, _ := group.EmptyFallback().(*adapter.Proxy)
++		if wrapped == fallback {
++			return nil, false
++		}
++	}
++	leaf, ok := outbound.SR1010FixedSOCKS5(wrapped.Adapter())
++	if !ok || leaf == nil || !leaf.SupportUDP() {
++		return nil, false
++	}
++	if !leaf.SR1010HasFixedUDPPilotEndpoint() {
++		return nil, false
++	}
++	return wrapped, true
++}
+diff --git a/adapter/outboundgroup/sr1010_provider_publication_test.go b/adapter/outboundgroup/sr1010_provider_publication_test.go
+new file mode 100644
+index 0000000..6d582ac
+--- /dev/null
++++ b/adapter/outboundgroup/sr1010_provider_publication_test.go
+@@ -0,0 +1,220 @@
++package outboundgroup
++
++import (
++	"context"
++	"fmt"
++	"io"
++	"net"
++	"net/netip"
++	"os"
++	"path/filepath"
++	"strconv"
++	"strings"
++	"testing"
++	"time"
++
++	"github.com/metacubex/mihomo/adapter"
++	"github.com/metacubex/mihomo/adapter/outbound"
++	"github.com/metacubex/mihomo/adapter/provider"
++	"github.com/metacubex/mihomo/common/utils"
++	"github.com/metacubex/mihomo/component/resource"
++	C "github.com/metacubex/mihomo/constant"
++	P "github.com/metacubex/mihomo/constant/provider"
++)
++
++// Two independent local peers. The single byte returned goes only through
++// the established SOCKS CONNECT stream, not via diagnostics or proxy names.
++func sr1010LoopbackSOCKS(t *testing.T, reply byte) int {
++	t.Helper()
++	l, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
++	if err != nil {
++		t.Fatal(err)
++	}
++	done := make(chan error, 1)
++	go func() {
++		done <- func() error {
++			c, err := l.AcceptTCP()
++			if err != nil {
++				return err
++			}
++			defer c.Close()
++			_ = c.SetDeadline(time.Now().Add(4 * time.Second))
++			recv := func(n int) ([]byte, error) { b := make([]byte, n); _, e := io.ReadFull(c, b); return b, e }
++			if b, e := recv(3); e != nil || string(b) != "\x05\x01\x00" {
++				return fmt.Errorf("hello %x: %v", b, e)
++			}
++			if _, e := c.Write([]byte{5, 0}); e != nil {
++				return e
++			}
++			if b, e := recv(10); e != nil || string(b) != "\x05\x01\x00\x01\xc0\x00\x02\x09\x23\x28" {
++				return fmt.Errorf("destination %x: %v", b, e)
++			}
++			if _, e := c.Write([]byte{5, 0, 0, 1, 127, 0, 0, 1, 0, 1}); e != nil {
++				return e
++			}
++			if b, e := recv(1); e != nil || b[0] != 0x42 {
++				return fmt.Errorf("request %x: %v", b, e)
++			}
++			_, e := c.Write([]byte{reply})
++			return e
++		}()
++	}()
++	t.Cleanup(func() {
++		_ = l.Close()
++		select {
++		case e := <-done:
++			if e != nil && !t.Failed() {
++				t.Error(e)
++			}
++		case <-time.After(5 * time.Second):
++			t.Error("SOCKS peer did not exit")
++		}
++	})
++	return l.Addr().(*net.TCPAddr).Port
++}
++
++func TestSR1010BackgroundFileProviderChangesSameSelectedNameAndEndpoint(t *testing.T) {
++	oldPort := sr1010LoopbackSOCKS(t, 'A')
++	newPort := sr1010LoopbackSOCKS(t, 'B')
++	path := filepath.Join(t.TempDir(), "local-provider")
++	put := func(port int) {
++		t.Helper()
++		if err := os.WriteFile(path, []byte(strconv.Itoa(port)+"\n"), 0600); err != nil {
++			t.Fatal(err)
++		}
++	}
++	put(oldPort)
++	parse := func(b []byte) ([]C.Proxy, error) {
++		port, err := strconv.Atoi(strings.TrimSpace(string(b)))
++		if err != nil {
++			return nil, err
++		}
++		proxy, err := outbound.NewSocks5(outbound.Socks5Option{
++			Name: "SameName", Server: "127.0.0.1", Port: port, UDP: true,
++		})
++		if err != nil {
++			return nil, err
++		}
++		return []C.Proxy{adapter.NewProxy(proxy)}, nil
++	}
++	hc := provider.NewHealthCheck(nil, "", 0, 0, false, utils.IntRanges[uint16]{})
++	pd, err := provider.NewProxySetProvider("file-fixture", time.Hour, nil, parse, resource.NewFileVehicle(path), hc)
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() { _ = pd.Close() })
++	// Start actual Fetcher's filesystem watcher, without HTTP API, timers,
++	// rule edits, manual selection calls, or a direct test call to Update.
++	if _, err := pd.Fetcher.Initial(); err != nil {
++		t.Fatal(err)
++	}
++	group, err := NewSelector(GroupCommonOption{Name: "FixtureSelector"}, SelectorOption{DefaultSelected: "SameName"}, nil, []P.ProxyProvider{pd})
++	if err != nil {
++		t.Fatal(err)
++	}
++	m := C.Metadata{NetWork: C.TCP, DstIP: netip.MustParseAddr("192.0.2.9"), DstPort: 9000}
++	round := func(want byte) {
++		t.Helper()
++		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
++		defer cancel()
++		c, err := group.DialContext(ctx, &m)
++		if err != nil {
++			t.Fatal(err)
++		}
++		defer c.Close()
++		_ = c.SetDeadline(time.Now().Add(4 * time.Second))
++		if _, err := c.Write([]byte{0x42}); err != nil {
++			t.Fatal(err)
++		}
++		b := make([]byte, 1)
++		if _, err := io.ReadFull(c, b); err != nil || b[0] != want {
++			t.Fatalf("peer response %q, want %q: %v", b, want, err)
++		}
++	}
++	before := group.Unwrap(&m, false)
++	v := pd.Version()
++	if before == nil || group.Now() != "SameName" {
++		t.Fatal("initial selector not set")
++	}
++	if _, ok := SR1010PilotStaticUDPLeaf(adapter.NewProxy(group)); ok {
++		t.Fatal("file-backed path eligible before refresh")
++	}
++	round('A')
++	put(newPort)
++	deadline := time.Now().Add(12 * time.Second)
++	for pd.Version() == v && time.Now().Before(deadline) {
++		time.Sleep(25 * time.Millisecond)
++	}
++	if pd.Version() == v {
++		t.Fatal("real file watcher did not publish")
++	}
++	after := group.Unwrap(&m, false)
++	if after == nil || after == before || before.Name() != after.Name() || group.Now() != "SameName" {
++		t.Fatal("wrong identity/name after provider publication")
++	}
++	round('B')
++	if _, ok := SR1010PilotStaticUDPLeaf(adapter.NewProxy(group)); ok {
++		t.Fatal("file-backed path eligible after refresh")
++	}
++	t.Log("FILE_WATCH_PUBLISHED_NEW_ADAPTER_WITH_SAME_SELECTOR_NAME_AND_DIFFERENT_ACTUAL_PEER")
++}
++
++func TestSR1010PilotScopeExcludesDynamicAndImplicitPaths(t *testing.T) {
++	leaf := func(name, host, dialer string, udp bool) C.Proxy {
++		t.Helper()
++		p, e := outbound.NewSocks5(outbound.Socks5Option{Name: name, Server: host, Port: 1234, UDP: udp, BasicOption: outbound.BasicOption{DialerProxy: dialer}})
++		if e != nil {
++			t.Fatal(e)
++		}
++		return adapter.NewProxy(p)
++	}
++	good := leaf("fixed", "127.0.0.1", "", true)
++	noUDP := leaf("tcp", "127.0.0.1", "", false)
++	dns := leaf("name", "fixture.example", "", true)
++	chained := leaf("chain", "127.0.0.1", "anything", true)
++	fallback := leaf("fallback", "127.0.0.1", "", true)
++	group := func(selection string, list []C.Proxy, disable bool) C.Proxy {
++		t.Helper()
++		hc := provider.NewHealthCheck(nil, "", 0, 0, false, utils.IntRanges[uint16]{})
++		s, e := provider.NewCompatibleProvider("test-static", list, hc)
++		if e != nil {
++			t.Fatal(e)
++		}
++		t.Cleanup(func() { _ = s.Close() })
++		p, e := NewSelector(GroupCommonOption{Name: "static", DisableUDP: disable}, SelectorOption{DefaultSelected: selection}, fallback, []P.ProxyProvider{s})
++		if e != nil {
++			t.Fatal(e)
++		}
++		return adapter.NewProxy(p)
++	}
++	automatic, e := NewFallback(GroupCommonOption{Name: "automatic"}, FallbackOption{}, fallback, nil)
++	if e != nil {
++		t.Fatal(e)
++	}
++	nested := group("fixed", []C.Proxy{good}, false)
++	for _, tc := range []struct {
++		name    string
++		p, want C.Proxy
++	}{
++		{"exact direct", good, good},
++		{"exact manual static", nested, good},
++		{"unknown selection", group("missing", []C.Proxy{good}, false), nil},
++		{"implicit first", group("", []C.Proxy{good}, false), nil},
++		{"duplicate name", group("fixed", []C.Proxy{good, leaf("fixed", "127.0.0.2", "", true)}, false), nil},
++		{"nested selector", group("static", []C.Proxy{nested}, false), nil},
++		{"selector disabled udp", group("fixed", []C.Proxy{good}, true), nil},
++		{"selector fallback not permitted", group("fallback", []C.Proxy{fallback}, false), nil},
++		{"automatic group", adapter.NewProxy(automatic), nil},
++		{"dns endpoint", dns, nil},
++		{"dialer chain", chained, nil},
++		{"no udp", noUDP, nil},
++		{"missing", nil, nil},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			got, ok := SR1010PilotStaticUDPLeaf(tc.p)
++			if ok != (tc.want != nil) || (ok && got != tc.want) {
++				t.Fatalf("eligible=%t expected=%t", ok, tc.want != nil)
++			}
++		})
++	}
++}
+diff --git a/adapter/outboundgroup/urltest.go b/adapter/outboundgroup/urltest.go
+index 64e4def..b2c04d5 100644
+--- a/adapter/outboundgroup/urltest.go
++++ b/adapter/outboundgroup/urltest.go
+@@ -20,7 +20,7 @@ type URLTestOption struct {
+ 
+ type URLTest struct {
+ 	*GroupBase
+-	selected       string
++	selected       manualSelection
+ 	testUrl        string
+ 	expectedStatus string
+ 	tolerance      uint16
+@@ -48,8 +48,10 @@ func (u *URLTest) Set(name string) error {
+ 	return nil
+ }
+ 
++func (u *URLTest) ManualSelection() string { return u.selected.String() }
++
+ func (u *URLTest) ForceSet(name string) {
+-	u.selected = name
++	u.selected.Set(name)
+ 	u.fastSingle.Reset()
+ }
+ 
+@@ -103,12 +105,12 @@ func (u *URLTest) healthCheck() {
+ func (u *URLTest) fast(touch bool) C.Proxy {
+ 	elm, _, shared := u.fastSingle.Do(func() (C.Proxy, error) {
+ 		proxies := u.GetProxies(touch)
+-		if u.selected != "" {
++		if selected := u.ManualSelection(); selected != "" {
+ 			for _, proxy := range proxies {
+ 				if !proxy.AliveForTestUrl(u.testUrl) {
+ 					continue
+ 				}
+-				if proxy.Name() == u.selected {
++				if proxy.Name() == selected {
+ 					u.fastNode = proxy
+ 					return proxy, nil
+ 				}
+@@ -173,7 +175,7 @@ func (u *URLTest) MarshalJSON() ([]byte, error) {
+ 		"all":            all,
+ 		"testUrl":        u.testUrl,
+ 		"expectedStatus": u.expectedStatus,
+-		"fixed":          u.selected,
++		"fixed":          u.ManualSelection(),
+ 		"hidden":         u.Hidden(),
+ 		"icon":           u.Icon(),
+ 		"emptyFallback":  u.EmptyFallback().Name(),
+diff --git a/adapter/outboundgroup/util.go b/adapter/outboundgroup/util.go
+index 22d6b18..6513fb2 100644
+--- a/adapter/outboundgroup/util.go
++++ b/adapter/outboundgroup/util.go
+@@ -2,6 +2,7 @@ package outboundgroup
+ 
+ import (
+ 	"context"
++	"sync/atomic"
+ 
+ 	"github.com/metacubex/mihomo/common/utils"
+ 	C "github.com/metacubex/mihomo/constant"
+@@ -29,9 +30,22 @@ var _ ProxyGroup = (*Selector)(nil)
+ 
+ type SelectAble interface {
+ 	Set(string) error
++	ManualSelection() string
+ 	ForceSet(name string)
+ }
+ 
+ var _ SelectAble = (*Fallback)(nil)
+ var _ SelectAble = (*URLTest)(nil)
+ var _ SelectAble = (*Selector)(nil)
++
++// The manual override is distinct from the currently effective healthy member.
++type manualSelection struct{ value atomic.Pointer[string] }
++
++func selectionValue(p *string) string {
++	if p == nil {
++		return ""
++	}
++	return *p
++}
++func (m *manualSelection) String() string { return selectionValue(m.value.Load()) }
++func (m *manualSelection) Set(s string)   { m.value.Store(&s) }
+diff --git a/component/sr1010policy/gate.go b/component/sr1010policy/gate.go
+new file mode 100644
+index 0000000..5fa5965
+--- /dev/null
++++ b/component/sr1010policy/gate.go
+@@ -0,0 +1,17 @@
++// Package sr1010policy serializes experimental evidence with core policy
++// publication. It grants no kernel, TUN or NPU authority.
++package sr1010policy
++
++import "sync"
++
++var mu sync.RWMutex
++var generation uint64 = 1
++
++// BeginPublication invalidates old snapshots before attempting the native
++// fence. A failed fence must not revive old evidence. Caller must pair End.
++func BeginPublication() { mu.Lock(); generation++ }
++func EndPublication() { mu.Unlock() }
++func RLock() { mu.RLock() }
++func RUnlock() { mu.RUnlock() }
++// Generation requires the read or write lock.
++func Generation() uint64 { return generation }
+diff --git a/hub/executor/executor.go b/hub/executor/executor.go
+index 1ba8887..fc82238 100644
+--- a/hub/executor/executor.go
++++ b/hub/executor/executor.go
+@@ -1,6 +1,7 @@
+ package executor
+ 
+ import (
++	"errors"
+ 	"fmt"
+ 	"net"
+ 	"net/netip"
+@@ -26,6 +27,7 @@ import (
+ 	"github.com/metacubex/mihomo/component/resolver"
+ 	"github.com/metacubex/mihomo/component/resource"
+ 	"github.com/metacubex/mihomo/component/sniffer"
++	"github.com/metacubex/mihomo/component/sr1010policy"
+ 	"github.com/metacubex/mihomo/component/trie"
+ 	"github.com/metacubex/mihomo/component/updater"
+ 	"github.com/metacubex/mihomo/config"
+@@ -83,9 +85,125 @@ func ParseWithBytes(buf []byte) (*config.Config, error) {
+ }
+ 
+ // ApplyConfig dispatch configure to all parts without ExternalController
+-func ApplyConfig(cfg *config.Config, force bool) {
++func ApplyConfig(cfg *config.Config, force bool) error {
++	return ApplyConfigWithController(cfg, force, nil)
++}
++
++// ApplyConfigPatch serializes partial and full publication. No mutations
++// may happen before the current open TUN has fenced its previous policy.
++func ApplyConfigPatch(apply func()) error {
++	mux.Lock()
++	defer mux.Unlock()
++	sr1010policy.BeginPublication()
++	defer sr1010policy.EndPublication()
++	if err := fenceConfigPublication(); err != nil {
++		return err
++	}
++	apply()
++	return nil
++}
++
++// ApplyRuleDisable operates on the current rule objects, serialized with
++// full and partial config replacement. Invalid indices and unchanged
++// states remain no-ops; they do not withdraw the existing TUN policy.
++func ApplyRuleDisable(disabledByIndex map[int]bool) error {
++	mux.Lock()
++	defer mux.Unlock()
++	rules := tunnel.Rules()
++	type change struct {
++		rule     C.RuleWrapper
++		disabled bool
++	}
++	changes := make([]change, 0)
++	for index, disabled := range disabledByIndex {
++		if index < 0 || index >= len(rules) {
++			continue
++		}
++		wrapper, ok := rules[index].(C.RuleWrapper)
++		if ok && wrapper.IsDisabled() != disabled {
++			changes = append(changes, change{rule: wrapper, disabled: disabled})
++		}
++	}
++	if len(changes) == 0 {
++		return nil
++	}
++	sr1010policy.BeginPublication()
++	defer sr1010policy.EndPublication()
++	if err := fenceConfigPublication(); err != nil {
++		return err
++	}
++	for _, c := range changes {
++		c.rule.SetDisabled(c.disabled)
++	}
++	return nil
++}
++
++var ErrInvalidProxySelection = errors.New("proxy group or member not available")
++var ErrStaleProxySelection = errors.New("proxy group replaced; retry the request")
++
++// ApplyProxySelection verifies that the handler's group is still current,
++// then fences before a change and persists only successful selections.
++func ApplyProxySelection(groupName string, expected C.Proxy, member string, clear bool) (func(), error) {
++	mux.Lock()
++	defer mux.Unlock()
++	proxy := tunnel.Proxies()[groupName]
++	if proxy == nil || proxy != expected {
++		return nil, ErrStaleProxySelection
++	}
++	act, ok := proxy.Adapter().(outboundgroup.SelectAble)
++	group, groupOK := proxy.Adapter().(outboundgroup.ProxyGroup)
++	if !ok || !groupOK || (clear && proxy.Type() == C.Selector) {
++		return nil, ErrInvalidProxySelection
++	}
++	var selected C.Proxy
++	if !clear {
++		for _, candidate := range group.Proxies() {
++			if candidate.Name() == member {
++				selected = candidate
++				break
++			}
++		}
++		if selected == nil {
++			return nil, ErrInvalidProxySelection
++		}
++	}
++	if act.ManualSelection() != member {
++		sr1010policy.BeginPublication()
++	defer sr1010policy.EndPublication()
++	if err := fenceConfigPublication(); err != nil {
++			return nil, err
++		}
++		act.ForceSet(member)
++	}
++	cachefile.Cache().SetSelected(groupName, member)
++	if f, ok := group.(*outboundgroup.Fallback); ok && selected != nil {
++		return func() { f.ProbeManualSelection(selected) }, nil
++	}
++	return nil, nil
++}
++
++var prismPublicationFence = listener.FencePrismRulePublication
++
++func fenceConfigPublication() error {
++	if err := prismPublicationFence(); err != nil {
++		return fmt.Errorf("Prism rule publication deferred: %w", err)
++	}
++	return nil
++}
++
++// ApplyConfigWithController preserves startup controller order, but only
++// after the current TUN has successfully fenced the old configuration.
++func ApplyConfigWithController(cfg *config.Config, force bool, before func()) error {
+ 	mux.Lock()
+ 	defer mux.Unlock()
++	sr1010policy.BeginPublication()
++	defer sr1010policy.EndPublication()
++	if err := fenceConfigPublication(); err != nil {
++		return err
++	}
++	if before != nil {
++		before()
++	}
+ 	log.SetLevel(cfg.General.LogLevel)
+ 
+ 	tunnel.OnSuspend()
+@@ -123,6 +241,7 @@ func ApplyConfig(cfg *config.Config, force bool) {
+ 	updateUpdater(cfg)
+ 
+ 	resolver.ResetConnection()
++	return nil
+ }
+ 
+ func initInnerTcp() {
+diff --git a/hub/executor/sr1010_publication_test.go b/hub/executor/sr1010_publication_test.go
+new file mode 100644
+index 0000000..e67f845
+--- /dev/null
++++ b/hub/executor/sr1010_publication_test.go
+@@ -0,0 +1,79 @@
++package executor
++
++import (
++	"errors"
++	"testing"
++	"time"
++	"github.com/metacubex/mihomo/adapter"
++	"github.com/metacubex/mihomo/adapter/outbound"
++	"github.com/metacubex/mihomo/adapter/outboundgroup"
++	"github.com/metacubex/mihomo/adapter/provider"
++	"github.com/metacubex/mihomo/common/utils"
++	"github.com/metacubex/mihomo/component/sr1010policy"
++	C "github.com/metacubex/mihomo/constant"
++	P "github.com/metacubex/mihomo/constant/provider"
++	RC "github.com/metacubex/mihomo/rules/common"
++	"github.com/metacubex/mihomo/rules/wrapper"
++	"github.com/metacubex/mihomo/tunnel"
++)
++
++func sr1010Fixture(t *testing.T) (C.Proxy, C.Proxy, C.RuleWrapper) {
++	t.Helper()
++	a:=adapter.NewProxy(outbound.NewDirect()); b:=adapter.NewProxy(outbound.NewReject())
++	hc:=provider.NewHealthCheck(nil,"",0,0,false,utils.IntRanges[uint16]{})
++	pd,err:=provider.NewCompatibleProvider("static",[]C.Proxy{a,b},hc);if err!=nil{t.Fatal(err)}
++	t.Cleanup(func(){_ = pd.Close()})
++	f,err:=outboundgroup.NewFallback(outboundgroup.GroupCommonOption{Name:"group"},outboundgroup.FallbackOption{},a,[]P.ProxyProvider{pd});if err!=nil{t.Fatal(err)}
++	f.ForceSet(a.Name()); p:=adapter.NewProxy(f)
++	r:=wrapper.NewRuleWrapper(RC.NewMatch("group"))
++	oldP,oldPD,oldR,oldRP:=tunnel.Proxies(),tunnel.Providers(),tunnel.Rules(),tunnel.RuleProviders()
++	tunnel.UpdateProxies(map[string]C.Proxy{"group":p},nil);tunnel.UpdateRules([]C.Rule{r},nil,nil)
++	t.Cleanup(func(){tunnel.UpdateProxies(oldP,oldPD);tunnel.UpdateRules(oldR,nil,oldRP)})
++	return p,b,r
++}
++
++// Native drain refusal is simulated here; these tests make no kernel claim.
++func TestSR1010PublicationRefusalLeavesRealObjectsUnchanged(t *testing.T) {
++	p,b,r:=sr1010Fixture(t);act:=p.Adapter().(outboundgroup.SelectAble)
++	old:=prismPublicationFence;defer func(){prismPublicationFence=old}()
++	blocked:=errors.New("native outstanding packet")
++	prismPublicationFence=func()error{return blocked}
++	for _,tc:=range []struct{name string; run func()error}{
++		{"full config",func()error{return ApplyConfigWithController(nil,true,func(){t.Fatal("controller published before fence")})}},
++		{"partial config",func()error{return ApplyConfigPatch(func(){t.Fatal("partial config published before fence")})}},
++		{"rule toggle",func()error{return ApplyRuleDisable(map[int]bool{0:true})}},
++		{"manual selection",func()error{_,e:=ApplyProxySelection("group",p,b.Name(),false);return e}},
++		{"manual clear",func()error{_,e:=ApplyProxySelection("group",p,"",true);return e}},
++	}{t.Run(tc.name,func(t *testing.T){
++		sr1010policy.RLock();before:=sr1010policy.Generation();sr1010policy.RUnlock()
++		if err:=tc.run();!errors.Is(err,blocked){t.Fatalf("lost native refusal: %v",err)}
++		if r.IsDisabled()||act.ManualSelection()!="DIRECT"{t.Fatal("mutation escaped fence")}
++		sr1010policy.RLock();after:=sr1010policy.Generation();sr1010policy.RUnlock()
++		if after==before{t.Fatal("failed publication revived old evidence")}
++	})}
++	prismPublicationFence=func()error{return nil}
++	if err:=ApplyRuleDisable(map[int]bool{0:true});err!=nil||!r.IsDisabled(){t.Fatal("drained rule publication failed",err)}
++	if _,err:=ApplyProxySelection("group",p,b.Name(),false);err!=nil||act.ManualSelection()!=b.Name(){t.Fatal("drained selection failed",err)}
++	if _,err:=ApplyProxySelection("group",p,"",true);err!=nil||act.ManualSelection()!=""{t.Fatal("drained clear failed",err)}
++}
++
++func TestSR1010PublicationNoopAndStaleGroup(t *testing.T) {
++	p,_,_:=sr1010Fixture(t)
++	old:=prismPublicationFence;defer func(){prismPublicationFence=old}()
++	prismPublicationFence=func()error{t.Fatal("no-op or stale request invoked native fence");return nil}
++	if err:=ApplyRuleDisable(map[int]bool{-1:true,0:false,9:true});err!=nil{t.Fatal(err)}
++	if _,err:=ApplyProxySelection("group",p,"DIRECT",false);err!=nil{t.Fatal(err)}
++	if _,err:=ApplyProxySelection("group",adapter.NewProxy(outbound.NewDirect()),"DIRECT",false);!errors.Is(err,ErrStaleProxySelection){t.Fatal(err)}
++	if _,err:=ApplyProxySelection("group",p,"not-a-member",false);!errors.Is(err,ErrInvalidProxySelection){t.Fatal(err)}
++}
++
++func TestSR1010PublicationWaitsForObservedWrite(t *testing.T) {
++	old:=prismPublicationFence;defer func(){prismPublicationFence=old}()
++	fenced:=make(chan struct{});done:=make(chan error,1)
++	prismPublicationFence=func()error{close(fenced);return nil}
++	sr1010policy.RLock()
++	go func(){done<-ApplyConfigPatch(func(){})}()
++	select{case <-fenced: sr1010policy.RUnlock();t.Fatal("publication raced the active write/join");case <-time.After(60*time.Millisecond):}
++	sr1010policy.RUnlock()
++	select{case err:=<-done:if err!=nil{t.Fatal(err)};case <-time.After(2*time.Second):t.Fatal("publication never resumed")}
++}
+diff --git a/hub/hub.go b/hub/hub.go
+index 29ddd2e..2cc4212 100644
+--- a/hub/hub.go
++++ b/hub/hub.go
+@@ -52,9 +52,8 @@ func WithSecret(secret string) Option {
+ }
+ 
+ // ApplyConfig dispatch configure to all parts include ExternalController
+-func ApplyConfig(cfg *config.Config) {
+-	applyRoute(cfg)
+-	executor.ApplyConfig(cfg, true)
++func ApplyConfig(cfg *config.Config) error {
++	return executor.ApplyConfigWithController(cfg, true, func() { applyRoute(cfg) })
+ }
+ 
+ func applyRoute(cfg *config.Config) {
+@@ -101,6 +100,5 @@ func Parse(configBytes []byte, options ...Option) error {
+ 		option(cfg)
+ 	}
+ 
+-	ApplyConfig(cfg)
+-	return nil
++	return ApplyConfig(cfg)
+ }
+diff --git a/hub/route/configs.go b/hub/route/configs.go
+index 75c2756..8910f7c 100644
+--- a/hub/route/configs.go
++++ b/hub/route/configs.go
+@@ -339,64 +339,71 @@ func patchConfigs(w http.ResponseWriter, r *http.Request) {
+ 		return
+ 	}
+ 
+-	if general.AllowLan != nil {
+-		listener.SetAllowLan(*general.AllowLan)
+-	}
++	if err := executor.ApplyConfigPatch(func() {
++		if general.AllowLan != nil {
++			listener.SetAllowLan(*general.AllowLan)
++		}
+ 
+-	if general.SkipAuthPrefixes != nil {
+-		inbound.SetSkipAuthPrefixes(*general.SkipAuthPrefixes)
+-	}
++		if general.SkipAuthPrefixes != nil {
++			inbound.SetSkipAuthPrefixes(*general.SkipAuthPrefixes)
++		}
+ 
+-	if general.LanAllowedIPs != nil {
+-		inbound.SetAllowedIPs(*general.LanAllowedIPs)
+-	}
++		if general.LanAllowedIPs != nil {
++			inbound.SetAllowedIPs(*general.LanAllowedIPs)
++		}
+ 
+-	if general.LanDisAllowedIPs != nil {
+-		inbound.SetDisAllowedIPs(*general.LanDisAllowedIPs)
+-	}
++		if general.LanDisAllowedIPs != nil {
++			inbound.SetDisAllowedIPs(*general.LanDisAllowedIPs)
++		}
+ 
+-	if general.BindAddress != nil {
+-		listener.SetBindAddress(*general.BindAddress)
+-	}
++		if general.BindAddress != nil {
++			listener.SetBindAddress(*general.BindAddress)
++		}
+ 
+-	if general.Sniffing != nil {
+-		tunnel.SetSniffing(*general.Sniffing)
+-	}
++		if general.Sniffing != nil {
++			tunnel.SetSniffing(*general.Sniffing)
++		}
+ 
+-	if general.TcpConcurrent != nil {
+-		dialer.SetTcpConcurrent(*general.TcpConcurrent)
+-	}
++		if general.TcpConcurrent != nil {
++			dialer.SetTcpConcurrent(*general.TcpConcurrent)
++		}
+ 
+-	if general.InterfaceName != nil {
+-		dialer.DefaultInterface.Store(*general.InterfaceName)
+-	}
++		if general.InterfaceName != nil {
++			dialer.DefaultInterface.Store(*general.InterfaceName)
++		}
+ 
+-	ports := listener.GetPorts()
++		ports := listener.GetPorts()
+ 
+-	listener.ReCreateHTTP(pointerOrDefault(general.Port, ports.Port), tunnel.Tunnel)
+-	listener.ReCreateSocks(pointerOrDefault(general.SocksPort, ports.SocksPort), tunnel.Tunnel)
+-	listener.ReCreateRedir(pointerOrDefault(general.RedirPort, ports.RedirPort), tunnel.Tunnel)
+-	listener.ReCreateTProxy(pointerOrDefault(general.TProxyPort, ports.TProxyPort), tunnel.Tunnel)
+-	listener.ReCreateMixed(pointerOrDefault(general.MixedPort, ports.MixedPort), tunnel.Tunnel)
+-	listener.ReCreateTun(pointerOrDefaultTun(general.Tun, listener.LastTunConf), tunnel.Tunnel)
+-	listener.ReCreateShadowSocks(pointerOrDefault(general.ShadowSocksConfig, ports.ShadowSocksConfig), tunnel.Tunnel)
+-	listener.ReCreateVmess(pointerOrDefault(general.VmessConfig, ports.VmessConfig), tunnel.Tunnel)
+-	listener.ReCreateTuic(pointerOrDefaultTuicServer(general.TuicServer, listener.LastTuicConf), tunnel.Tunnel)
++		listener.ReCreateHTTP(pointerOrDefault(general.Port, ports.Port), tunnel.Tunnel)
++		listener.ReCreateSocks(pointerOrDefault(general.SocksPort, ports.SocksPort), tunnel.Tunnel)
++		listener.ReCreateRedir(pointerOrDefault(general.RedirPort, ports.RedirPort), tunnel.Tunnel)
++		listener.ReCreateTProxy(pointerOrDefault(general.TProxyPort, ports.TProxyPort), tunnel.Tunnel)
++		listener.ReCreateMixed(pointerOrDefault(general.MixedPort, ports.MixedPort), tunnel.Tunnel)
++		listener.ReCreateTun(pointerOrDefaultTun(general.Tun, listener.LastTunConf), tunnel.Tunnel)
++		listener.ReCreateShadowSocks(pointerOrDefault(general.ShadowSocksConfig, ports.ShadowSocksConfig), tunnel.Tunnel)
++		listener.ReCreateVmess(pointerOrDefault(general.VmessConfig, ports.VmessConfig), tunnel.Tunnel)
++		listener.ReCreateTuic(pointerOrDefaultTuicServer(general.TuicServer, listener.LastTuicConf), tunnel.Tunnel)
+ 
+-	if general.Mode != nil {
+-		tunnel.SetMode(*general.Mode)
+-	}
++		if general.Mode != nil {
++			tunnel.SetMode(*general.Mode)
++		}
+ 
+-	if general.FindProcessMode != nil {
+-		tunnel.SetFindProcessMode(*general.FindProcessMode)
+-	}
++		if general.FindProcessMode != nil {
++			tunnel.SetFindProcessMode(*general.FindProcessMode)
++		}
+ 
+-	if general.LogLevel != nil {
+-		log.SetLevel(*general.LogLevel)
+-	}
++		if general.LogLevel != nil {
++			log.SetLevel(*general.LogLevel)
++		}
+ 
+-	if general.IPv6 != nil {
+-		resolver.DisableIPv6 = !*general.IPv6
++		if general.IPv6 != nil {
++			resolver.DisableIPv6 = !*general.IPv6
++		}
++
++	}); err != nil {
++		render.Status(r, http.StatusConflict)
++		render.JSON(w, r, newError(err.Error()))
++		return
+ 	}
+ 
+ 	render.NoContent(w, r)
+@@ -449,7 +456,11 @@ func updateConfigs(w http.ResponseWriter, r *http.Request) {
+ 		}
+ 	}
+ 
+-	executor.ApplyConfig(cfg, force)
++	if err := executor.ApplyConfig(cfg, force); err != nil {
++		render.Status(r, http.StatusConflict)
++		render.JSON(w, r, newError(err.Error()))
++		return
++	}
+ 	render.NoContent(w, r)
+ }
+ 
+diff --git a/hub/route/groups.go b/hub/route/groups.go
+index 5d5e5b8..f084170 100644
+--- a/hub/route/groups.go
++++ b/hub/route/groups.go
+@@ -7,8 +7,8 @@ import (
+ 
+ 	"github.com/metacubex/mihomo/adapter/outboundgroup"
+ 	"github.com/metacubex/mihomo/common/utils"
+-	"github.com/metacubex/mihomo/component/profile/cachefile"
+ 	C "github.com/metacubex/mihomo/constant"
++	"github.com/metacubex/mihomo/hub/executor"
+ 	"github.com/metacubex/mihomo/tunnel"
+ 
+ 	"github.com/metacubex/chi"
+@@ -59,11 +59,6 @@ func getGroupDelay(w http.ResponseWriter, r *http.Request) {
+ 		return
+ 	}
+ 
+-	if selectAble, ok := proxy.Adapter().(outboundgroup.SelectAble); ok && proxy.Type() != C.Selector {
+-		selectAble.ForceSet("")
+-		cachefile.Cache().SetSelected(proxy.Name(), "")
+-	}
+-
+ 	query := r.URL.Query()
+ 	url := query.Get("url")
+ 	timeout, err := strconv.ParseInt(query.Get("timeout"), 10, 32)
+@@ -80,6 +75,13 @@ func getGroupDelay(w http.ResponseWriter, r *http.Request) {
+ 		return
+ 	}
+ 
++	if _, supports := proxy.Adapter().(outboundgroup.SelectAble); supports && proxy.Type() != C.Selector {
++		if _, err := executor.ApplyProxySelection(proxy.Name(), proxy, "", true); err != nil {
++			renderProxySelectionError(w, r, err)
++			return
++		}
++	}
++
+ 	ctx, cancel := context.WithTimeout(r.Context(), time.Millisecond*time.Duration(timeout))
+ 	defer cancel()
+ 
+diff --git a/hub/route/proxies.go b/hub/route/proxies.go
+index e8623b5..9e86253 100644
+--- a/hub/route/proxies.go
++++ b/hub/route/proxies.go
+@@ -2,14 +2,13 @@ package route
+ 
+ import (
+ 	"context"
+-	"fmt"
++	"errors"
+ 	"strconv"
+ 	"time"
+ 
+-	"github.com/metacubex/mihomo/adapter/outboundgroup"
+ 	"github.com/metacubex/mihomo/common/utils"
+-	"github.com/metacubex/mihomo/component/profile/cachefile"
+ 	C "github.com/metacubex/mihomo/constant"
++	"github.com/metacubex/mihomo/hub/executor"
+ 	"github.com/metacubex/mihomo/tunnel"
+ 
+ 	"github.com/metacubex/chi"
+@@ -82,20 +81,15 @@ func updateProxy(w http.ResponseWriter, r *http.Request) {
+ 	}
+ 
+ 	proxy := r.Context().Value(CtxKeyProxy).(C.Proxy)
+-	selector, ok := proxy.Adapter().(outboundgroup.SelectAble)
+-	if !ok {
+-		render.Status(r, http.StatusBadRequest)
+-		render.JSON(w, r, newError("Must be a Selector"))
++	after, err := executor.ApplyProxySelection(proxy.Name(), proxy, req.Name, false)
++	if err != nil {
++		renderProxySelectionError(w, r, err)
+ 		return
+ 	}
+-
+-	if err := selector.Set(req.Name); err != nil {
+-		render.Status(r, http.StatusBadRequest)
+-		render.JSON(w, r, newError(fmt.Sprintf("Selector update error: %s", err.Error())))
+-		return
++	if after != nil {
++		after()
+ 	}
+ 
+-	cachefile.Cache().SetSelected(proxy.Name(), req.Name)
+ 	if SwitchProxiesCallback != nil {
+ 		// refresh tray menu
+ 		go SwitchProxiesCallback(proxy.Name(), req.Name)
+@@ -147,14 +141,20 @@ func getProxyDelay(w http.ResponseWriter, r *http.Request) {
+ 	})
+ }
+ 
++func renderProxySelectionError(w http.ResponseWriter, r *http.Request, err error) {
++	status := http.StatusConflict
++	if errors.Is(err, executor.ErrInvalidProxySelection) {
++		status = http.StatusBadRequest
++	}
++	render.Status(r, status)
++	render.JSON(w, r, newError(err.Error()))
++}
++
+ func unfixedProxy(w http.ResponseWriter, r *http.Request) {
+ 	proxy := r.Context().Value(CtxKeyProxy).(C.Proxy)
+-	if selectAble, ok := proxy.Adapter().(outboundgroup.SelectAble); ok && proxy.Type() != C.Selector {
+-		selectAble.ForceSet("")
+-		cachefile.Cache().SetSelected(proxy.Name(), "")
+-		render.NoContent(w, r)
++	if _, err := executor.ApplyProxySelection(proxy.Name(), proxy, "", true); err != nil {
++		renderProxySelectionError(w, r, err)
+ 		return
+ 	}
+-	render.Status(r, http.StatusBadRequest)
+-	render.JSON(w, r, ErrBadRequest)
++	render.NoContent(w, r)
+ }
+diff --git a/hub/route/rules.go b/hub/route/rules.go
+index 04ba15c..5f89cbd 100644
+--- a/hub/route/rules.go
++++ b/hub/route/rules.go
+@@ -4,6 +4,7 @@ import (
+ 	"time"
+ 
+ 	"github.com/metacubex/mihomo/constant"
++	"github.com/metacubex/mihomo/hub/executor"
+ 	"github.com/metacubex/mihomo/tunnel"
+ 
+ 	"github.com/metacubex/chi"
+@@ -82,17 +83,10 @@ func disableRules(w http.ResponseWriter, r *http.Request) {
+ 		return
+ 	}
+ 
+-	if len(payload) != 0 {
+-		rules := tunnel.Rules()
+-		for index, disabled := range payload {
+-			if index < 0 || index >= len(rules) {
+-				continue
+-			}
+-			rule := rules[index]
+-			if ruleWrapper, ok := rule.(constant.RuleWrapper); ok {
+-				ruleWrapper.SetDisabled(disabled)
+-			}
+-		}
++	if err := executor.ApplyRuleDisable(payload); err != nil {
++		render.Status(r, http.StatusConflict)
++		render.JSON(w, r, newError(err.Error()))
++		return
+ 	}
+ 
+ 	render.NoContent(w, r)
+diff --git a/listener/listener.go b/listener/listener.go
+index 3a0a8aa..be9ce2d 100644
+--- a/listener/listener.go
++++ b/listener/listener.go
+@@ -495,6 +495,16 @@ func ReCreateMixed(port int, tunnel C.Tunnel) {
+ 	log.Infoln("Mixed(http+socks) proxy listening at: %s", mixedListener.Address())
+ }
+ 
++// FencePrismRulePublication runs before the full configuration publisher.
++func FencePrismRulePublication() error {
++	tunMux.Lock()
++	defer tunMux.Unlock()
++	if tunLister == nil {
++		return nil
++	}
++	return tunLister.FencePrismRulePublication()
++}
++
+ func ReCreateTun(tunConf LC.Tun, tunnel C.Tunnel) {
+ 	tunConf.Sort()
+ 
+diff --git a/listener/sing_tun/server.go b/listener/sing_tun/server.go
+index 5415b25..b08c34d 100644
+--- a/listener/sing_tun/server.go
++++ b/listener/sing_tun/server.go
+@@ -674,6 +674,14 @@ func parseRange[T constraints.Integer](uidRanges []ranges.Range[T], rangeList []
+ 	return uidRanges, nil
+ }
+ 
++// FencePrismRulePublication fences this exact current TUN instance.
++func (l *Listener) FencePrismRulePublication() error {
++	if f, ok := l.tunIf.(interface{ FencePrismRulePublication() error }); ok {
++		return f.FencePrismRulePublication()
++	}
++	return nil
++}
++
+ func (l *Listener) Close() error {
+ 	l.closed = true
+ 	resolver.RemoveSystemDnsBlacklist(l.dnsServerIp...)
+diff --git a/tunnel/connection.go b/tunnel/connection.go
+index 3a66a76..ad4bd68 100644
+--- a/tunnel/connection.go
++++ b/tunnel/connection.go
+@@ -156,7 +156,13 @@ func handleUDPToRemote(packet C.UDPPacket, pc C.PacketConn, addr *net.UDPAddr) e
+ 		return errors.New("udp addr invalid")
+ 	}
+ 
+-	if _, err := pc.WriteTo(packet.Data(), addr); err != nil {
++	var err error
++	if sr1010ReceiptLab {
++		_, err = sr1010WriteOutbound(packet, pc, addr)
++	} else {
++		_, err = pc.WriteTo(packet.Data(), addr)
++	}
++	if err != nil {
+ 		return err
+ 	}
+ 	// reset timeout
+diff --git a/tunnel/sr1010_join_lab.go b/tunnel/sr1010_join_lab.go
+new file mode 100644
+index 0000000..b5540ca
+--- /dev/null
++++ b/tunnel/sr1010_join_lab.go
+@@ -0,0 +1,100 @@
++//go:build sr1010_receipt_lab && sr1010_join_lab && linux
++
++package tunnel
++
++import (
++	"encoding/binary"
++	"fmt"
++	"net"
++	"os"
++	"unsafe"
++
++	C "github.com/metacubex/mihomo/constant"
++	"github.com/metacubex/mihomo/log"
++	"golang.org/x/sys/unix"
++)
++
++// Disconnected guest only: the harness owns this device and inherits real
++// TUN fd 3. This file is excluded from all production builds.
++type sr1010GuestRequest struct {
++	FD, Action                  int32
++	PacketID, FileGen, PrismGen uint64
++	Src, Dst                    [4]byte
++	SP, DP                      [2]byte
++	Length                      uint16
++	Digest                      [32]byte
++	_                           [2]byte
++}
++
++var sr1010GuestFD *os.File
++
++func sr1010GuestCall(req *sr1010GuestRequest, action int32) error {
++	req.Action = action
++	_, _, err := unix.Syscall(unix.SYS_IOCTL, sr1010GuestFD.Fd(), 0x9968, uintptr(unsafe.Pointer(req)))
++	if err != 0 {
++		return err
++	}
++	return nil
++}
++
++func init() {
++	if os.Getenv("SR1010_PRIVATE_JOIN_LAB") != "exact" {
++		return
++	}
++	f, err := os.OpenFile("/dev/sr1010-issue-lab", os.O_RDWR, 0)
++	if err != nil {
++		panic(err)
++	}
++	sr1010GuestFD = f
++	req := sr1010GuestRequest{
++		FD: 3, Src: [4]byte{192, 0, 2, 20}, Dst: [4]byte{198, 51, 100, 111},
++		SP: [2]byte{0xa0, 0x32}, DP: [2]byte{0xa0, 0x33}, Length: 20,
++	}
++	if err = sr1010GuestCall(&req, 0); err != nil {
++		panic(fmt.Errorf("lab binder: %w", err))
++	}
++	if err = sr1010GuestCall(&req, 1); err != unix.ESTALE {
++		panic(fmt.Sprintf("early challenge not refused: %v", err))
++	}
++	if err = os.WriteFile("/tmp/sr1010-prism-bound", []byte("bound\n"), 0600); err != nil {
++		panic(err)
++	}
++}
++
++func sr1010GuestChallenge(r *sr1010ReceiptConn, p C.UDPPacket, addr *net.UDPAddr, sig [32]byte) func() {
++	if sr1010GuestFD == nil {
++		return nil
++	}
++	a, ok := p.(C.PacketAdapter)
++	if !ok || a != r.origin || addr == nil || addr.AddrPort() != r.target ||
++		sig != r.digest || !r.source.Addr().Is4() || !r.target.Addr().Is4() {
++		return nil
++	}
++	req := sr1010GuestRequest{FD: 3, Src: r.source.Addr().As4(), Dst: r.target.Addr().As4(), Length: uint16(r.length), Digest: sig}
++	binary.BigEndian.PutUint16(req.SP[:], r.source.Port())
++	binary.BigEndian.PutUint16(req.DP[:], r.target.Port())
++	if err := sr1010GuestCall(&req, 1); err != nil {
++		log.Warnln("SR1010_ABI13_CHALLENGE_FAILED %v", err)
++		return nil
++	}
++	log.Infoln("SR1010_ABI13_COMPLETE_READ_CHALLENGE id=%d file=%d prism=%d", req.PacketID, req.FileGen, req.PrismGen)
++	// Invoked only by the same PacketAdapter's first successful complete
++	// concrete proxy WriteTo. The challenge alone never becomes a fact.
++	return func() {
++		bad := req
++		bad.Digest[0] ^= 1
++		if err := sr1010GuestCall(&bad, 2); err != unix.ESTALE {
++			log.Warnln("SR1010_ABI13_WRONG_DIGEST_NOT_REFUSED %v", err)
++			return
++		}
++		if err := sr1010GuestCall(&req, 2); err != nil {
++			log.Warnln("SR1010_ABI13_JOIN_FAILED %v", err)
++			return
++		}
++		if err := sr1010GuestCall(&req, 2); err != unix.ESTALE {
++			log.Warnln("SR1010_ABI13_REPLAY_NOT_REFUSED %v", err)
++			return
++		}
++		log.Infoln("SR1010_ABI13_ACTUAL_PRISM_TUN_JOIN_EXACT_ONCE id=%d digest=%x", req.PacketID, sig)
++	}
++}
+diff --git a/tunnel/sr1010_join_off.go b/tunnel/sr1010_join_off.go
+new file mode 100644
+index 0000000..4bd9b63
+--- /dev/null
++++ b/tunnel/sr1010_join_off.go
+@@ -0,0 +1,10 @@
++//go:build !sr1010_receipt_lab || !sr1010_join_lab || !linux
++
++package tunnel
++
++import (
++	C "github.com/metacubex/mihomo/constant"
++	"net"
++)
++
++func sr1010GuestChallenge(*sr1010ReceiptConn, C.UDPPacket, *net.UDPAddr, [32]byte) func() { return nil }
+diff --git a/tunnel/sr1010_policy_binding.go b/tunnel/sr1010_policy_binding.go
+new file mode 100644
+index 0000000..627227f
+--- /dev/null
++++ b/tunnel/sr1010_policy_binding.go
+@@ -0,0 +1,58 @@
++package tunnel
++
++import (
++	"reflect"
++	"github.com/metacubex/mihomo/adapter"
++	"github.com/metacubex/mihomo/adapter/outbound"
++	"github.com/metacubex/mihomo/adapter/outboundgroup"
++	"github.com/metacubex/mihomo/component/sr1010policy"
++	C "github.com/metacubex/mihomo/constant"
++)
++
++// This is a revocable userspace identity, not a production authorization.
++// Native same-file/full-read/flow/generation evidence remains mandatory.
++type sr1010PolicyBinding struct {
++	generation uint64
++	root C.Proxy
++	leaf *adapter.Proxy
++	concrete *outbound.Socks5
++	rule C.Rule
++}
++
++func sr1010SnapshotPolicy(root C.Proxy, rule C.Rule) *sr1010PolicyBinding {
++	sr1010policy.RLock(); defer sr1010policy.RUnlock()
++	return sr1010SnapshotPolicyLocked(root, rule)
++}
++
++func sr1010SnapshotPolicyLocked(root C.Proxy, rule C.Rule) *sr1010PolicyBinding {
++	if root == nil || rule == nil || !reflect.TypeOf(root).Comparable() || !reflect.TypeOf(rule).Comparable() { return nil }
++	configMux.RLock(); defer configMux.RUnlock()
++	if mode != Rule || len(ruleProviders) != 0 || len(subRules) != 0 || proxies[root.Name()] != root || rule.Adapter() != root.Name() { return nil }
++	if !sr1010RuleCurrentLocked(rule) { return nil }
++	leaf, ok := outboundgroup.SR1010PilotStaticUDPLeaf(root)
++	if !ok || proxies[leaf.Name()] != leaf { return nil }
++	concrete, ok := outbound.SR1010FixedSOCKS5(leaf.Adapter())
++	if !ok { return nil }
++	return &sr1010PolicyBinding{generation: sr1010policy.Generation(), root: root, leaf: leaf, concrete: concrete, rule: rule}
++}
++
++func sr1010RuleCurrentLocked(want C.Rule) bool {
++	for _, rule := range rules {
++		if reflect.TypeOf(rule) == reflect.TypeOf(want) && rule == want {
++			if w, ok := rule.(C.RuleWrapper); ok && w.IsDisabled() { return false }
++			return true
++		}
++	}
++	return false
++}
++
++func (b *sr1010PolicyBinding) currentLocked() bool {
++	if b == nil || b.generation != sr1010policy.Generation() { return false }
++	now := sr1010SnapshotPolicyLocked(b.root, b.rule)
++	return now != nil && now.leaf == b.leaf && now.concrete == b.concrete
++}
++
++func (b *sr1010PolicyBinding) current(raw C.PacketConn) bool {
++	sr1010policy.RLock(); defer sr1010policy.RUnlock()
++	return b.currentLocked() && outbound.SR1010SOCKS5ConnectionMatches(raw, b.concrete)
++}
+diff --git a/tunnel/sr1010_policy_binding_test.go b/tunnel/sr1010_policy_binding_test.go
+new file mode 100644
+index 0000000..2caccd7
+--- /dev/null
++++ b/tunnel/sr1010_policy_binding_test.go
+@@ -0,0 +1,75 @@
++package tunnel
++
++import (
++	"context"
++	"crypto/sha256"
++	"encoding/binary"
++	"io"
++	"net"
++	"net/netip"
++	"testing"
++	"time"
++	"github.com/metacubex/mihomo/adapter"
++	"github.com/metacubex/mihomo/component/sr1010policy"
++	C "github.com/metacubex/mihomo/constant"
++	RC "github.com/metacubex/mihomo/rules/common"
++	"github.com/metacubex/mihomo/transport/socks5"
++)
++
++type sr1010ActualPacket struct{ C.PacketAdapter; body []byte; m *C.Metadata }
++func (p *sr1010ActualPacket) Data() []byte { return p.body }
++func (p *sr1010ActualPacket) Metadata() *C.Metadata { return p.m }
++
++// Real UDP ASSOCIATE handshake and UDP receiver, independent of chain strings.
++func sr1010SOCKSUDP(t *testing.T) (int, <-chan []byte) {
++	t.Helper()
++	u,err:=net.ListenUDP("udp4",&net.UDPAddr{IP:net.IPv4(127,0,0,1)});if err!=nil{t.Fatal(err)}
++	l,err:=net.ListenTCP("tcp4",&net.TCPAddr{IP:net.IPv4(127,0,0,1)});if err!=nil{t.Fatal(err)}
++	got:=make(chan []byte,1);peerDone:=make(chan struct{})
++	t.Cleanup(func(){_ = l.Close();_ = u.Close()})
++	go func(){
++		defer close(peerDone)
++		c,e:=l.AcceptTCP();if e!=nil{return};defer c.Close()
++		_ = c.SetDeadline(time.Now().Add(4*time.Second))
++		hello:=make([]byte,3);if _,e=io.ReadFull(c,hello);e!=nil||string(hello)!="\x05\x01\x00"{return}
++		if _,e=c.Write([]byte{5,0});e!=nil{return}
++		req:=make([]byte,10);if _,e=io.ReadFull(c,req);e!=nil||req[1]!=3{return}
++		reply:=[]byte{5,0,0,1,127,0,0,1,0,0};binary.BigEndian.PutUint16(reply[8:],uint16(u.LocalAddr().(*net.UDPAddr).Port))
++		if _,e=c.Write(reply);e!=nil{return}
++		_,_=io.Copy(io.Discard,c)
++	}()
++	go func(){buf:=make([]byte,2048);_ = u.SetReadDeadline(time.Now().Add(4*time.Second));n,_,e:=u.ReadFromUDP(buf);if e==nil{got<-append([]byte(nil),buf[:n]...)}}()
++	t.Cleanup(func(){select{case <-peerDone:case <-time.After(5*time.Second):t.Error("SOCKS association did not close")}})
++	return l.Addr().(*net.TCPAddr).Port,got
++}
++
++func TestSR1010ConnectedIdentityAndGeneration(t *testing.T) {
++	port,got:=sr1010SOCKSUDP(t)
++	makeProxy:=func() C.Proxy {p,e:=adapter.ParseProxy(map[string]any{"type":"socks5","name":"leaf","server":"127.0.0.1","port":port,"udp":true});if e!=nil{t.Fatal(e)};return p}
++	p:=makeProxy();rule:=RC.NewMatch("leaf")
++	oldP,oldR,oldRP,oldSub,oldMode:=proxies,rules,ruleProviders,subRules,mode
++	proxies=map[string]C.Proxy{"leaf":p};rules=[]C.Rule{rule};ruleProviders=nil;subRules=nil;mode=Rule
++	t.Cleanup(func(){proxies=oldP;rules=oldR;ruleProviders=oldRP;subRules=oldSub;mode=oldMode})
++	b:=sr1010SnapshotPolicy(p,rule);if b==nil{t.Fatal("real parsed node rejected")}
++	m:=&C.Metadata{NetWork:C.UDP,Type:C.TUN,SrcIP:netip.MustParseAddr("192.0.2.20"),SrcPort:41010,DstIP:netip.MustParseAddr("198.51.100.111"),DstPort:41011}
++	ctx,cancel:=context.WithTimeout(context.Background(),3*time.Second);defer cancel()
++	pc,err:=p.ListenPacketContext(ctx,m);if err!=nil{t.Fatal(err)};defer pc.Close()
++	if !b.current(pc){t.Fatal("actual connected leaf was not recognized")}
++	data:=append([]byte{0,1,0,0,0x21,0x12,0xa4,0x42},make([]byte,12)...)
++	packet:=&sr1010ActualPacket{body:data,m:m};sum:=sha256.Sum256(data)
++	bound:=sr1010BindOutbound(packet,m,m,p,rule,pc,pc,sum,b)
++	if _,ok:=bound.(*sr1010ReceiptConn);!ok{t.Fatal("actual leaf not bound")}
++	if n,e:=sr1010WriteOutbound(packet,bound,net.UDPAddrFromAddrPort(m.AddrPort()));e!=nil||n!=len(data){t.Fatal(n,e)}
++	select{case wire:=<-got:
++		addr,payload,e:=socks5.DecodeUDPPacket(wire)
++		if e!=nil||addr.String()!=m.RemoteAddress()||string(payload)!=string(data){t.Fatalf("independent SOCKS UDP receiver mismatch: %s %x %v",addr,payload,e)}
++	case <-time.After(3*time.Second):t.Fatal("independent receiver got no UDP")}
++	// Same public name, distinct real object cannot inherit the live socket.
++	proxies["leaf"]=makeProxy()
++	if b.current(pc){t.Fatal("same-name replacement retained authority")}
++	proxies["leaf"]=p
++	if !b.current(pc){t.Fatal("fixture restore failed")}
++	sr1010policy.BeginPublication();sr1010policy.EndPublication()
++	if b.current(pc){t.Fatal("publication revived an old generation")}
++	if sr1010SnapshotPolicy(proxies["leaf"],RC.NewMatch("leaf"))!=nil{t.Fatal("same-string different rule accepted")}
++}
+diff --git a/tunnel/sr1010_receipt.go b/tunnel/sr1010_receipt.go
+new file mode 100644
+index 0000000..e0064f1
+--- /dev/null
++++ b/tunnel/sr1010_receipt.go
+@@ -0,0 +1,109 @@
++package tunnel
++
++import (
++	"crypto/sha256"
++	"net"
++	"net/netip"
++	"reflect"
++	"sync/atomic"
++
++	C "github.com/metacubex/mihomo/constant"
++	"github.com/metacubex/mihomo/log"
++	"github.com/metacubex/mihomo/component/sr1010policy"
++)
++
++// Private, disconnected lab provenance. No authority, ioctl or public emitter.
++type sr1010ReceiptConn struct {
++	C.PacketConn
++	origin         C.PacketAdapter
++	source, target netip.AddrPort
++	digest         [sha256.Size]byte
++	length         int
++	selected       string
++	used           atomic.Bool
++	policy *sr1010PolicyBinding
++}
++
++func sr1010TakeFirst(p C.PacketAdapter, m *C.Metadata) ([sha256.Size]byte, bool) {
++	var empty [sha256.Size]byte
++	if p == nil || m == nil || m.Type != C.TUN || m.NetWork != C.UDP ||
++		m.SourceAddrPort() != netip.MustParseAddrPort("192.0.2.20:41010") ||
++		m.AddrPort() != netip.MustParseAddrPort("198.51.100.111:41011") || m.Host != "" {
++		return empty, false
++	}
++	data := p.Data()
++	if len(data) != 20 || string(data[:8]) != "\x00\x01\x00\x00\x21\x12\xa4\x42" {
++		return empty, false
++	}
++	return sha256.Sum256(data), true
++}
++
++func sr1010BindOutbound(p C.PacketAdapter, m, target *C.Metadata, proxy C.Proxy, rule C.Rule,
++	raw, wrapped C.PacketConn, digest [sha256.Size]byte, binding *sr1010PolicyBinding) C.PacketConn {
++	if p == nil || m == nil || target == nil || !reflect.TypeOf(p).Comparable() ||
++		rule == nil || proxy == nil || raw == nil || binding == nil || !binding.current(raw) ||
++		target.AddrPort() != m.AddrPort() || target.Host != "" ||
++		proxy.Name() == "" || rule.Adapter() != proxy.Name() {
++		return wrapped
++	}
++	ch := raw.Chains()
++	if len(ch) < 1 || ch[0] != binding.leaf.Name() || ch[len(ch)-1] != proxy.Name() {
++		return wrapped
++	}
++	// The native adapter appends one provider slot even for a static leaf.
++	// A named provider may swap adapters and is not covered by this probe.
++	for _, provider := range raw.ProviderChains() {
++		if provider != "" {
++			return wrapped
++		}
++	}
++	return &sr1010ReceiptConn{PacketConn: wrapped, origin: p,
++		source: m.SourceAddrPort(), target: target.AddrPort(), digest: digest, length: 20, selected: binding.leaf.Name(), policy: binding}
++}
++
++func (r *sr1010ReceiptConn) take(p C.UDPPacket, addr *net.UDPAddr, before [sha256.Size]byte,
++	n int, err error) bool {
++	a, ok := p.(C.PacketAdapter)
++	if !ok || r.origin == nil || reflect.TypeOf(a) != reflect.TypeOf(r.origin) || !reflect.TypeOf(a).Comparable() || a != r.origin {
++		return false
++	}
++
++	// The first attempt for this object is the only eligible attempt, even
++	// when it failed or was short. No later coincidental identical payload.
++	if !r.used.CompareAndSwap(false, true) || err != nil || n != r.length ||
++		addr == nil || addr.AddrPort() != r.target || before != r.digest {
++		return false
++	}
++	return true
++}
++
++func sr1010WriteOutbound(p C.UDPPacket, pc C.PacketConn, addr *net.UDPAddr) (int, error) {
++	r, observe := pc.(*sr1010ReceiptConn)
++	if !observe {
++		return pc.WriteTo(p.Data(), addr)
++	}
++	data := p.Data()
++	var sig [sha256.Size]byte
++	if len(data) == r.length {
++		sig = sha256.Sum256(data)
++	}
++	// Serialize the actual write and native join with policy publication.
++	// Stale bindings retire evidence and keep normal software transport.
++	sr1010policy.RLock()
++	if r.policy == nil || !r.policy.currentLocked() {
++		sr1010policy.RUnlock()
++		r.used.Store(true)
++		return pc.WriteTo(data, addr)
++	}
++	defer sr1010policy.RUnlock()
++	publish := sr1010GuestChallenge(r, p, addr, sig)
++	n, err := pc.WriteTo(data, addr)
++	if r.take(p, addr, sig, n, err) {
++		if publish != nil {
++			publish()
++		}
++		log.Infoln("SR1010_OUTBOUND_FULL_WRITE src=%v dst=%v adapter=%s bytes=%d digest=%x",
++			r.source, r.target, r.selected, n, sig)
++	}
++	return n, err
++}
+diff --git a/tunnel/sr1010_receipt_lab.go b/tunnel/sr1010_receipt_lab.go
+new file mode 100644
+index 0000000..87e1598
+--- /dev/null
++++ b/tunnel/sr1010_receipt_lab.go
+@@ -0,0 +1,5 @@
++//go:build sr1010_receipt_lab
++
++package tunnel
++
++const sr1010ReceiptLab = true
+diff --git a/tunnel/sr1010_receipt_off.go b/tunnel/sr1010_receipt_off.go
+new file mode 100644
+index 0000000..b6c9dca
+--- /dev/null
++++ b/tunnel/sr1010_receipt_off.go
+@@ -0,0 +1,5 @@
++//go:build !sr1010_receipt_lab
++
++package tunnel
++
++const sr1010ReceiptLab = false
+diff --git a/tunnel/sr1010_receipt_test.go b/tunnel/sr1010_receipt_test.go
+new file mode 100644
+index 0000000..0719f8c
+--- /dev/null
++++ b/tunnel/sr1010_receipt_test.go
+@@ -0,0 +1,86 @@
++package tunnel
++
++import (
++	"crypto/sha256"
++	"errors"
++	C "github.com/metacubex/mihomo/constant"
++	"net"
++	"net/netip"
++	"testing"
++)
++
++type receiptTestPacket struct{ C.PacketAdapter }
++type receiptTestProxy struct {
++	C.Proxy
++	kind C.AdapterType
++}
++
++func (p receiptTestProxy) Name() string        { return "leaf" }
++func (p receiptTestProxy) Type() C.AdapterType { return p.kind }
++
++type receiptTestRule struct{ C.Rule }
++
++func (r receiptTestRule) Adapter() string { return "leaf" }
++
++type receiptTestPC struct {
++	C.PacketConn
++	names C.Chain
++}
++
++func (p receiptTestPC) Chains() C.Chain         { return p.names }
++func (p receiptTestPC) ProviderChains() C.Chain { return nil }
++
++func TestSR1010ReceiptExactWriteOnce(t *testing.T) {
++	target := netip.MustParseAddrPort("198.51.100.111:41011")
++	addr := net.UDPAddrFromAddrPort(target)
++	digest := sha256.Sum256([]byte("test-packet"))
++	p := new(receiptTestPacket)
++	cases := []struct {
++		name    string
++		id      *receiptTestPacket
++		dst     *net.UDPAddr
++		bytes   int
++		sum     [32]byte
++		err     error
++		success bool
++	}{
++		{"different object", new(receiptTestPacket), addr, 20, digest, nil, false},
++		{"wrong destination", p, net.UDPAddrFromAddrPort(netip.MustParseAddrPort("198.51.100.111:53")), 20, digest, nil, false},
++		{"payload changed", p, addr, 20, [32]byte{}, nil, false},
++		{"short write", p, addr, 19, digest, nil, false},
++		{"transport failure", p, addr, 20, digest, errors.New("simulated transport failure"), false},
++		{"same complete actual write", p, addr, 20, digest, nil, true},
++	}
++	for _, tc := range cases {
++		t.Run(tc.name, func(t *testing.T) {
++			r := &sr1010ReceiptConn{origin: p, target: target, digest: digest, length: 20}
++			if r.take(tc.id, tc.dst, tc.sum, tc.bytes, tc.err) != tc.success {
++				t.Fatal("incorrect receipt decision")
++			}
++			if tc.id == p && r.take(p, addr, digest, 20, nil) {
++				t.Fatal("replay accepted")
++			}
++		})
++	}
++}
++func TestSR1010ReceiptNeverDirectOrFallback(t *testing.T) {
++	m := &C.Metadata{DstIP: netip.MustParseAddr("198.51.100.111"), DstPort: 41011}
++	p := new(receiptTestPacket)
++	for _, tc := range []struct {
++		kind C.AdapterType
++		leaf C.Chain
++		rule C.Rule
++		yes  bool
++	}{
++		{C.Direct, C.Chain{"leaf"}, receiptTestRule{}, false},
++		{C.Socks5, C.Chain{"leaf"}, nil, false},
++		{C.Socks5, C.Chain{"other", "leaf"}, receiptTestRule{}, false},
++		{C.Socks5, C.Chain{"leaf"}, receiptTestRule{}, false},
++	} {
++		raw := receiptTestPC{names: tc.leaf}
++		_, yes := sr1010BindOutbound(p, m, m, receiptTestProxy{kind: tc.kind}, tc.rule, raw, raw, [32]byte{}, nil).(*sr1010ReceiptConn)
++		if yes != tc.yes {
++			t.Fatalf("bad binding for %+v", tc)
++		}
++	}
++}
+diff --git a/tunnel/tunnel.go b/tunnel/tunnel.go
+index 86dbc14..55ba71b 100644
+--- a/tunnel/tunnel.go
++++ b/tunnel/tunnel.go
+@@ -22,6 +22,7 @@ import (
+ 	"github.com/metacubex/mihomo/component/resolver"
+ 	"github.com/metacubex/mihomo/component/slowdown"
+ 	"github.com/metacubex/mihomo/component/sniffer"
++	"github.com/metacubex/mihomo/component/sr1010policy"
+ 	C "github.com/metacubex/mihomo/constant"
+ 	"github.com/metacubex/mihomo/constant/features"
+ 	P "github.com/metacubex/mihomo/constant/provider"
+@@ -446,6 +447,11 @@ func handleUDPConn(packet C.PacketAdapter) {
+ 		return sender
+ 	})
+ 	if !loaded {
++		var sr1010Digest [32]byte
++		var sr1010Have bool
++		if sr1010ReceiptLab {
++			sr1010Digest, sr1010Have = sr1010TakeFirst(packet, metadata)
++		}
+ 		dial := func() (C.PacketConn, C.WriteBackProxy, error) {
+ 			originMetadata := metadata  // save origin metadata
+ 			metadata = metadata.Clone() // don't modify PacketAdapter's metadata
+@@ -457,7 +463,16 @@ func handleUDPConn(packet C.PacketAdapter) {
+ 
+ 			_ = preHandleMetadata(metadata) // error was pre-checked
+ 
+-			proxy, rule, err := resolveMetadata(metadata)
++			var proxy C.Proxy
++			var rule C.Rule
++			var err error
++			var sr1010Binding *sr1010PolicyBinding
++			if sr1010ReceiptLab && sr1010Have {
++			 sr1010policy.RLock()
++			 proxy, rule, err = resolveMetadata(metadata)
++			 if err == nil { sr1010Binding = sr1010SnapshotPolicyLocked(proxy, rule) }
++			 sr1010policy.RUnlock()
++			} else { proxy, rule, err = resolveMetadata(metadata) }
+ 			if err != nil {
+ 				log.Warnln("[UDP] Parse metadata failed: %s", err.Error())
+ 				return nil, nil, err
+@@ -483,6 +498,9 @@ func handleUDPConn(packet C.PacketAdapter) {
+ 			writeBackProxy := nat.NewWriteBackProxy(packet)
+ 
+ 			go handleUDPToLocal(writeBackProxy, pc, sender, key, oAddrPort)
++			if sr1010ReceiptLab && sr1010Have {
++				return sr1010BindOutbound(packet, originMetadata, dialMetadata, proxy, rule, rawPc, pc, sr1010Digest, sr1010Binding), writeBackProxy, nil
++			}
+ 			return pc, writeBackProxy, nil
+ 		}
+ 

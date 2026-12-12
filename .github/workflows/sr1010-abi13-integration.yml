@@ -1,0 +1,84 @@
+name: Integrate SR1010 Prism ABI13 policy guards
+on:
+  push:
+    branches: [test/sr1010-prism-abi13-integration-20261212]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: sr1010-abi13-integration-${{ github.repository }}
+  cancel-in-progress: false
+defaults:
+  run:
+    shell: bash
+jobs:
+  integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      GOTOOLCHAIN: local
+      CGO_ENABLED: '0'
+      GOMAXPROCS: '2'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: .github/sr1010-abi13-integration
+          persist-credentials: false
+      - name: Restore pinned source and verify combined overlays
+        run: python3 .github/sr1010-abi13-integration/prepare.py
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.26.11'
+          check-latest: false
+          cache: true
+          cache-dependency-path: ${{ env.PRISM_SOURCE_DIR }}/go.sum
+      - name: Prepare exact sing-tun with native revoke hook
+        run: |
+          go version | tee build-record/go-version.txt
+          test "$(go env GOVERSION)" = go1.26.11
+          cd "$PRISM_SOURCE_DIR"
+          go mod download
+          cp -a "$(go env GOMODCACHE)/github.com/metacubex/sing-tun@v0.4.29" "$GITHUB_WORKSPACE/sing-tun"
+          chmod -R u+w "$GITHUB_WORKSPACE/sing-tun"
+          cp "$GITHUB_WORKSPACE/integration-input/sing-overlay/"*.go "$GITHUB_WORKSPACE/sing-tun/"
+          go mod edit -replace="github.com/metacubex/sing-tun=$GITHUB_WORKSPACE/sing-tun"
+          sha256sum go.mod go.sum > "$GITHUB_WORKSPACE/build-record/module-inputs.sha256"
+          gofmt -w $(python3 -c 'import json; m=json.load(open("../build-record/input-manifest.json")); print(" ".join(f["path"][8:] for f in m["files"] if f["path"].startswith("overlay/") and f["path"].endswith(".go")))')
+      - name: Test default-off combined core
+        run: |
+          cd "$PRISM_SOURCE_DIR"
+          go test -p 2 -count=1 -json -run '^TestSR1010' ./adapter/outbound ./adapter/outboundgroup ./tunnel ./hub/executor 2>&1 | tee "$GITHUB_WORKSPACE/build-record/default-tests.jsonl"
+          python3 "$GITHUB_WORKSPACE/.github/sr1010-abi13-integration/verify.py" "$GITHUB_WORKSPACE/build-record/default-tests.jsonl"
+      - name: Test combined experimental tags with race detector
+        run: |
+          cd "$PRISM_SOURCE_DIR"
+          CGO_ENABLED=1 go test -race -p 2 -count=1 -json -tags 'with_gvisor sr1010_receipt_lab sr1010_join_lab' -run '^TestSR1010' ./adapter/outbound ./adapter/outboundgroup ./tunnel ./hub/executor 2>&1 | tee "$GITHUB_WORKSPACE/build-record/race-tests.jsonl"
+          python3 "$GITHUB_WORKSPACE/.github/sr1010-abi13-integration/verify.py" "$GITHUB_WORKSPACE/build-record/race-tests.jsonl"
+      - name: Build default-off and experimental ARM64 cores
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/lab-artifacts"
+          cd "$PRISM_SOURCE_DIR"
+          for variant in default-off abi13-lab; do
+            tags=with_gvisor
+            if test "$variant" = abi13-lab; then tags="$tags sr1010_receipt_lab sr1010_join_lab"; fi
+            GOOS=linux GOARCH=arm64 go build -p 2 -buildvcs=false -trimpath -tags "$tags" -ldflags '-s -w' -o "$GITHUB_WORKSPACE/lab-artifacts/prism-$variant-linux-arm64-NOT-FOR-ROUTER" .
+          done
+          cd "$GITHUB_WORKSPACE"
+          sha256sum lab-artifacts/* > build-record/cores.sha256
+          for f in lab-artifacts/*; do readelf -h "$f"; go version -m "$f"; done > build-record/cores-build-info.txt
+          cp build-record/input-manifest.json lab-artifacts/
+          tar -czf lab-artifacts/integrated-source-overlays.tar.gz -C integration-input .
+      - name: Upload laboratory cores and source overlays
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: sr1010-abi13-integrated-LAB-${{ github.run_id }}
+          path: lab-artifacts/
+          retention-days: 14
+      - name: Upload build and test evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: sr1010-abi13-integration-record-${{ github.run_id }}
+          path: build-record/
+          retention-days: 14

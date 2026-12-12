@@ -1,0 +1,182 @@
+{
+  "schema": 1,
+  "source_commit": "35c819cf53f9d84e88ee542c8301fb35ae076c81",
+  "base_sha256": "1a620c53b03c52edafac8b25d07e4454757349dd404600540cc9b80029a06c00",
+  "overlay_sha256": "1ed1e5606a89d9d01aa7d0b953b1905abed5303b7511cb26b384ba4f245a0554",
+  "reviewable_patch_sha256": "d87af1229c4e0bce1dbe415697319f77cc9e5e5f31fca9a3dec018f0fdacc7ff",
+  "files": [
+    {
+      "path": "overlay/adapter/outbound/base.go",
+      "bytes": 9896,
+      "sha256": "08eb3dd940a4f5759a1a5bd6bffe880ce3c684fbeadb1ea8a4ee7801217f218b"
+    },
+    {
+      "path": "overlay/adapter/outbound/socks5.go",
+      "bytes": 6697,
+      "sha256": "ac4c85892f24a631e63adf4df8748402257e992e4d174d0c74662213daabb733"
+    },
+    {
+      "path": "overlay/adapter/outbound/sr1010_connected_scope.go",
+      "bytes": 780,
+      "sha256": "2ebf407b66b1664bc0fb03a979eb3acdaecd8c6d63dd5663f2739cd8a1101ca6"
+    },
+    {
+      "path": "overlay/adapter/outbound/sr1010_pilot_socks_scope.go",
+      "bytes": 583,
+      "sha256": "92a4d15290b7aeab20449bc901e04e4ce62a69d89862fc93747960dc47992f9c"
+    },
+    {
+      "path": "overlay/adapter/outbound/sr1010_socks_write_test.go",
+      "bytes": 580,
+      "sha256": "b8e4795ee192113620023e483947b99e5ba357e847391a3c2f4cc16806299d70"
+    },
+    {
+      "path": "overlay/adapter/outboundgroup/fallback.go",
+      "bytes": 4644,
+      "sha256": "de31ed343e2a4da7bd83f656d318b7114ee0c432ba69ae1cc798ca4723b786c0"
+    },
+    {
+      "path": "overlay/adapter/outboundgroup/selector.go",
+      "bytes": 3554,
+      "sha256": "5e1382fe588c24bbafb6c2cb6ef5f92833b56d8d3ad9e6121bae269737c0034b"
+    },
+    {
+      "path": "overlay/adapter/outboundgroup/sr1010_parser_scope_test.go",
+      "bytes": 689,
+      "sha256": "a94c03b4f493028d21e72ba4794a33f7c605244bfce48805962f18a9f8b5a75d"
+    },
+    {
+      "path": "overlay/adapter/outboundgroup/sr1010_pilot_scope.go",
+      "bytes": 1960,
+      "sha256": "fc5e57e9e28769cfef3013372240789c0874ef678146eb26803f26d2d8060cb7"
+    },
+    {
+      "path": "overlay/adapter/outboundgroup/sr1010_provider_publication_test.go",
+      "bytes": 7205,
+      "sha256": "6fb83b4de649bfea31491b11386949934e4ab5c826e6a77e8fbe07cb358e01ff"
+    },
+    {
+      "path": "overlay/adapter/outboundgroup/urltest.go",
+      "bytes": 5564,
+      "sha256": "a55ddbdf54130e3b7cdb4c056678361758064add9131577a98970090799db7f4"
+    },
+    {
+      "path": "overlay/adapter/outboundgroup/util.go",
+      "bytes": 1196,
+      "sha256": "93aadc501e7f7cfe14baf0d22c8e9e3e02528882b96a2e67a2bd849640dcd824"
+    },
+    {
+      "path": "overlay/component/sr1010policy/gate.go",
+      "bytes": 613,
+      "sha256": "ee4d93552dd0b9a2efd9f1b464022b43bd1e3c69fa303ace69b2f4a3456e48eb"
+    },
+    {
+      "path": "overlay/hub/executor/executor.go",
+      "bytes": 18417,
+      "sha256": "438f0a4800e6922a2c4be5af51d01003f9332859bbedeb4e37149b30b8c09697"
+    },
+    {
+      "path": "overlay/hub/executor/sr1010_publication_test.go",
+      "bytes": 4625,
+      "sha256": "fc3b2d4e9f4d5bc1d7f6df94a80dde5230034bfbad7810fa5db944ed6346d059"
+    },
+    {
+      "path": "overlay/hub/hub.go",
+      "bytes": 2878,
+      "sha256": "7c8a76a5d1a8dc31afb97db7a9065f54041c2ef58875a2a3bfe332d3b92381c6"
+    },
+    {
+      "path": "overlay/hub/route/configs.go",
+      "bytes": 17651,
+      "sha256": "6363833de252ee9b5822eccb753ea7a2c5f4aa63ab5d738cf45d19c406b0bc95"
+    },
+    {
+      "path": "overlay/hub/route/groups.go",
+      "bytes": 2368,
+      "sha256": "057587946c97d7920eeb7c8e7df9a49e15ebe91c96b2264f4e240ef90ccc3473"
+    },
+    {
+      "path": "overlay/hub/route/proxies.go",
+      "bytes": 3980,
+      "sha256": "2d17f666a6dc53d8ef7a83a5e00170cdfb1430100497d6b6874184a40af7935f"
+    },
+    {
+      "path": "overlay/hub/route/rules.go",
+      "bytes": 2313,
+      "sha256": "2af6329b7da51a4ea5294ff8dcefe30ad87d5ce9714193f4bc056b178c38aa80"
+    },
+    {
+      "path": "overlay/listener/listener.go",
+      "bytes": 15358,
+      "sha256": "505e343de09f54ad54606608abaeb6423a8a42790665a7ddf4b1bac171ba2d3f"
+    },
+    {
+      "path": "overlay/listener/sing_tun/server.go",
+      "bytes": 22567,
+      "sha256": "27de6e3e78903e84e4a5d81c6b3b788075176a977cfbe26260c6017d143cd0d0"
+    },
+    {
+      "path": "overlay/tunnel/connection.go",
+      "bytes": 5827,
+      "sha256": "25611f3828df96d5d3eff2d09cfd205243855728c6446f9a26c12f37d0c98dfa"
+    },
+    {
+      "path": "overlay/tunnel/sr1010_join_lab.go",
+      "bytes": 3109,
+      "sha256": "f58d561aa0f992f6c8b20ae457dd513bbe7df61c7e46358f5a337b355c453e93"
+    },
+    {
+      "path": "overlay/tunnel/sr1010_join_off.go",
+      "bytes": 244,
+      "sha256": "2942844586461de7e439dfe40db75683905c5c49379e7444cf84df7734221cd6"
+    },
+    {
+      "path": "overlay/tunnel/sr1010_policy_binding.go",
+      "bytes": 2218,
+      "sha256": "ed542e12831f7061880c9d1e16f4a8b397c96f45b6125bf3f98e0dcf4862f89f"
+    },
+    {
+      "path": "overlay/tunnel/sr1010_policy_binding_test.go",
+      "bytes": 4112,
+      "sha256": "c37d9d9c516c1b1a597d8db12856cbdee0629b9286f4f51b86a1726d0117c0e1"
+    },
+    {
+      "path": "overlay/tunnel/sr1010_receipt.go",
+      "bytes": 3675,
+      "sha256": "cdc496cf5d4180b48cb246856fbc78a5ca03cd432fc71212f8fe6f7310056df8"
+    },
+    {
+      "path": "overlay/tunnel/sr1010_receipt_lab.go",
+      "bytes": 77,
+      "sha256": "410188357f98a94316a6fd7a6f870f02f31b2d5d09dbfecf413c3cc47220c53d"
+    },
+    {
+      "path": "overlay/tunnel/sr1010_receipt_off.go",
+      "bytes": 79,
+      "sha256": "e9b581b06d34997023181853f7eec2f5084712d89094a4b88051372b6176fa93"
+    },
+    {
+      "path": "overlay/tunnel/sr1010_receipt_test.go",
+      "bytes": 2626,
+      "sha256": "7a8e083b39f1f7e230d3b231681f2f567e17cc5ce4bf4b1357b46924a62467d7"
+    },
+    {
+      "path": "overlay/tunnel/tunnel.go",
+      "bytes": 20977,
+      "sha256": "84eeb11de5556cffe029a117cee29b10b416da61fbeedb113fe4e9b13eef49fb"
+    },
+    {
+      "path": "sing-overlay/tun_prism_fence_linux.go",
+      "bytes": 819,
+      "sha256": "4a84f796a1ecac991e61076b9318fe7c3ed35412f2b7d3eab2e6c681446b26c3"
+    }
+  ],
+  "scope": {
+    "native_ABI": 13,
+    "native_QEMU_execution": false,
+    "production_trusted_issuer": false,
+    "physical_NPU_verified": false,
+    "default_receipt_feature": false,
+    "not_for_router": true
+  }
+}
