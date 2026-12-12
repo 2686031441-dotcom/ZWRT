@@ -1,0 +1,85 @@
+name: Replay SR1010 Prism fixed pilot scope
+on:
+  push:
+    branches: [test/sr1010-prism-scope-35c819c-20261212]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: sr1010-prism-scope-replay-${{ github.repository }}
+  cancel-in-progress: false
+defaults:
+  run:
+    shell: bash
+jobs:
+  replay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      GOTOOLCHAIN: local
+      CGO_ENABLED: '0'
+      GOMAXPROCS: '2'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: .github/sr1010-prism-scope-replay
+          persist-credentials: false
+      - name: Restore exact source and verify overlay order
+        run: python3 .github/sr1010-prism-scope-replay/prepare.py
+      - name: Set up exact Go toolchain
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.26.11'
+          check-latest: false
+          cache: true
+          cache-dependency-path: ${{ env.PRISM_SOURCE_DIR }}/go.sum
+      - name: Record compiler and dependency identities
+        run: |
+          go version | tee build-record/go-version.txt
+          test "$(go env GOVERSION)" = go1.26.11
+          cd "$PRISM_SOURCE_DIR"
+          sha256sum go.mod go.sum | tee "$GITHUB_WORKSPACE/build-record/module-inputs.sha256"
+          go mod download 2>&1 | tee "$GITHUB_WORKSPACE/build-record/download.log"
+      - name: Replay supplied user-space provider and scope tests
+        run: |
+          cd "$PRISM_SOURCE_DIR"
+          go test -p 2 -count=1 -run '^TestSR1010' -v ./adapter/outboundgroup 2>&1 | tee "$GITHUB_WORKSPACE/build-record/userspace-tests.log"
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          text = (Path(os.environ['GITHUB_WORKSPACE']) / 'build-record/userspace-tests.log').read_text()
+          for name in ['TestSR1010BackgroundFileProviderChangesSameSelectedNameAndEndpoint', 'TestSR1010PilotScopeExcludesDynamicAndImplicitPaths']:
+              assert '--- PASS: ' + name + ' (' in text, 'Required test did not pass: ' + name
+          assert 'FILE_WATCH_PUBLISHED_NEW_ADAPTER_WITH_SAME_SELECTOR_NAME_AND_DIFFERENT_ACTUAL_PEER' in text
+          assert text.count('    --- PASS: TestSR1010PilotScopeExcludesDynamicAndImplicitPaths/') == 13
+          print('TWO_REPLAY_TESTS_AND_THIRTEEN_SCOPE_CASES_PASSED')
+          PY
+      - name: Cross-compile ARM64 laboratory core
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/lab-artifacts"
+          cd "$PRISM_SOURCE_DIR"
+          GOOS=linux GOARCH=arm64 go build -buildvcs=false -p 2 -trimpath -tags with_gvisor -ldflags '-s -w' -o "$GITHUB_WORKSPACE/lab-artifacts/prism-scope-replay-linux-arm64-NOT-FOR-ROUTER" . 2>&1 | tee "$GITHUB_WORKSPACE/build-record/arm64-build.log"
+          cd "$GITHUB_WORKSPACE"
+          readelf -h lab-artifacts/prism-scope-replay-linux-arm64-NOT-FOR-ROUTER | tee build-record/arm64-elf-header.txt
+          grep -q AArch64 build-record/arm64-elf-header.txt
+          go version -m lab-artifacts/prism-scope-replay-linux-arm64-NOT-FOR-ROUTER > build-record/arm64-go-module-info.txt
+          sha256sum lab-artifacts/prism-scope-replay-linux-arm64-NOT-FOR-ROUTER > build-record/arm64-core.sha256
+          cp build-record/input-manifest.json build-record/provenance.json lab-artifacts/
+      - name: Upload laboratory core
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: sr1010-prism-scope-replay-LAB-${{ github.run_id }}
+          path: lab-artifacts/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 6
+      - name: Upload replay records
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: sr1010-prism-scope-replay-record-${{ github.run_id }}
+          path: build-record/
+          if-no-files-found: warn
+          retention-days: 14
+          compression-level: 6

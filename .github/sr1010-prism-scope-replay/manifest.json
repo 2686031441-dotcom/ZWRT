@@ -1,0 +1,64 @@
+{
+  "schema": 1,
+  "source_repository": "v62p7w24s9-pixel/mihomo-zte",
+  "source_commit": "35c819cf53f9d84e88ee542c8301fb35ae076c81",
+  "source_archive_url": "https://codeload.github.com/v62p7w24s9-pixel/mihomo-zte/tar.gz/35c819cf53f9d84e88ee542c8301fb35ae076c81",
+  "source_archive_sha256": "1a620c53b03c52edafac8b25d07e4454757349dd404600540cc9b80029a06c00",
+  "go_version": "1.26.11",
+  "input_archives": {
+    "manual_selection_sha256": "fec4e6149dedc4afe565f7392a6532bf579838a0d450b1d2bc9eb3a0f1854103",
+    "provider_scope_sha256": "05167fdcb4c2d268deb62aee78f6b47edde836f8c2fcb1827524ea4f1c859cc9"
+  },
+  "overlays": [
+    {
+      "path": "adapter/outboundgroup/selector.go",
+      "sha256": "5e1382fe588c24bbafb6c2cb6ef5f92833b56d8d3ad9e6121bae269737c0034b",
+      "bytes": 3554,
+      "layer": "manual-selection-dependency"
+    },
+    {
+      "path": "adapter/outboundgroup/util.go",
+      "sha256": "93aadc501e7f7cfe14baf0d22c8e9e3e02528882b96a2e67a2bd849640dcd824",
+      "bytes": 1196,
+      "layer": "manual-selection-dependency"
+    },
+    {
+      "path": "adapter/outboundgroup/fallback.go",
+      "sha256": "de31ed343e2a4da7bd83f656d318b7114ee0c432ba69ae1cc798ca4723b786c0",
+      "bytes": 4644,
+      "layer": "manual-selection-dependency"
+    },
+    {
+      "path": "adapter/outboundgroup/urltest.go",
+      "sha256": "a55ddbdf54130e3b7cdb4c056678361758064add9131577a98970090799db7f4",
+      "bytes": 5564,
+      "layer": "manual-selection-dependency"
+    },
+    {
+      "path": "adapter/outbound/sr1010_pilot_socks_scope.go",
+      "sha256": "92a4d15290b7aeab20449bc901e04e4ce62a69d89862fc93747960dc47992f9c",
+      "bytes": 583,
+      "layer": "fixed-provider-pilot-scope"
+    },
+    {
+      "path": "adapter/outboundgroup/sr1010_pilot_scope.go",
+      "sha256": "b347c8746dfcee62b5884ab9aa7f805a84d4454ad12c83a6ad5b373262a2ca99",
+      "bytes": 1951,
+      "layer": "fixed-provider-pilot-scope"
+    },
+    {
+      "path": "adapter/outboundgroup/sr1010_provider_publication_test.go",
+      "sha256": "6fb83b4de649bfea31491b11386949934e4ab5c826e6a77e8fbe07cb358e01ff",
+      "bytes": 7205,
+      "layer": "fixed-provider-pilot-scope"
+    }
+  ],
+  "scope": {
+    "kind": "Reproduction of previously supplied user-space tests and ARM64 core compile only",
+    "kernel_or_NPU_changed": false,
+    "ABI13_integrated": false,
+    "production_publication_fence_integrated": false,
+    "hardware_tested": false,
+    "deployable": false
+  }
+}
