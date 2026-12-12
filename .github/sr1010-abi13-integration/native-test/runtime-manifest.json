@@ -1,0 +1,122 @@
+{
+  "schema": 1,
+  "kernel_parts": [
+    "Image.qemu-arm64.gz.part001",
+    "Image.qemu-arm64.gz.part002",
+    "Image.qemu-arm64.gz.part003",
+    "Image.qemu-arm64.gz.part004",
+    "Image.qemu-arm64.gz.part005",
+    "Image.qemu-arm64.gz.part006",
+    "Image.qemu-arm64.gz.part007",
+    "Image.qemu-arm64.gz.part008",
+    "Image.qemu-arm64.gz.part009",
+    "Image.qemu-arm64.gz.part010",
+    "Image.qemu-arm64.gz.part011",
+    "Image.qemu-arm64.gz.part012",
+    "Image.qemu-arm64.gz.part013",
+    "Image.qemu-arm64.gz.part014",
+    "Image.qemu-arm64.gz.part015",
+    "Image.qemu-arm64.gz.part016"
+  ],
+  "kernel_raw_sha256": "0cdb048e36b790d305a975134a404e070f06c7a528745a6d05e3d08873533772",
+  "downloads": [
+    {
+      "path": "guest-base.cpio.gz",
+      "bytes": 2955410,
+      "sha256": "519c03884439b245bb9329d524b62d94bd69e0ef64914231e5fc77e6cbe85108"
+    },
+    {
+      "path": "abi13/tun.ko",
+      "bytes": 700952,
+      "sha256": "e1c0927d09f17abf0ea5df3191b66b0c592e6a32e8208006ac97e76108993165"
+    },
+    {
+      "path": "abi13/issuerlab.ko",
+      "bytes": 85816,
+      "sha256": "5b28d481763471b339943efa51ef6d8368319f51cb3d56f30629583c7c158233"
+    },
+    {
+      "path": "Image.qemu-arm64.gz.part001",
+      "bytes": 524288,
+      "sha256": "ec92c07acbc7aeb30666a121f490aa9040e59e4025472c17e6e4f9a760cc03aa"
+    },
+    {
+      "path": "Image.qemu-arm64.gz.part002",
+      "bytes": 524288,
+      "sha256": "e70b488edc848b0742d43d7e854d464b2a53b51cb2e263d1faade7c1c3826c19"
+    },
+    {
+      "path": "Image.qemu-arm64.gz.part003",
+      "bytes": 524288,
+      "sha256": "621fa30b377e9bd61c90f049fd14b6bcccdda230078aee002c00bdf4974c5f8e"
+    },
+    {
+      "path": "Image.qemu-arm64.gz.part004",
+      "bytes": 524288,
+      "sha256": "bc273abb6f6401235654c27a3b4ca3d304c0eb8d4309f6a1c46b40307ec9ade0"
+    },
+    {
+      "path": "Image.qemu-arm64.gz.part005",
+      "bytes": 524288,
+      "sha256": "d35198a4325681747e248ab03cb8fb0a266445aa9cd8c37b5fb68b71d536a8ed"
+    },
+    {
+      "path": "Image.qemu-arm64.gz.part006",
+      "bytes": 524288,
+      "sha256": "4ac81429fb7d8aeead667047d79a26fd13476809b9dd5bd25248740f8ee21147"
+    },
+    {
+      "path": "Image.qemu-arm64.gz.part007",
+      "bytes": 524288,
+      "sha256": "5d3387f62749776ca1549a079094f9910d673aed174140da34dcc1dd236a2591"
+    },
+    {
+      "path": "Image.qemu-arm64.gz.part008",
+      "bytes": 524288,
+      "sha256": "b6f9b2dbdc1340041c02bbd29e3264dcc90ab567aea885c015ae9cea14f6cca2"
+    },
+    {
+      "path": "Image.qemu-arm64.gz.part009",
+      "bytes": 524288,
+      "sha256": "e4e797391a2a8c54b9fba2a36700b91a7e00a883bbfd9b0e9b1549da9c950168"
+    },
+    {
+      "path": "Image.qemu-arm64.gz.part010",
+      "bytes": 524288,
+      "sha256": "3d397ebe4e9472df476f785e1750b77b0cf27071d3535292074f0346ee574659"
+    },
+    {
+      "path": "Image.qemu-arm64.gz.part011",
+      "bytes": 524288,
+      "sha256": "2b56bed411205a8d77bc90d8223ee670ee96e9188e67012e3c81ce33a30e1b63"
+    },
+    {
+      "path": "Image.qemu-arm64.gz.part012",
+      "bytes": 524288,
+      "sha256": "c435b5ce80addc91fd825b63e52134b14533a202d061c579488836a8ce87a02c"
+    },
+    {
+      "path": "Image.qemu-arm64.gz.part013",
+      "bytes": 524288,
+      "sha256": "4a13477e2795760b2761f6fdf17652ab513ddb353dbb97650bd33fce2961865c"
+    },
+    {
+      "path": "Image.qemu-arm64.gz.part014",
+      "bytes": 524288,
+      "sha256": "49e15d65c70036f12efc91b65a4821c93973f76dd0276c5d0fa8239668a3b465"
+    },
+    {
+      "path": "Image.qemu-arm64.gz.part015",
+      "bytes": 524288,
+      "sha256": "edd895d92bd129ea78e8a959ca59215010f059b3f9476ff320c5ccc3cc02d981"
+    },
+    {
+      "path": "Image.qemu-arm64.gz.part016",
+      "bytes": 215641,
+      "sha256": "09517f650b2be890612c556897269335e7c2753b47115bcfe1d3dd96332d990e"
+    }
+  ],
+  "isolated_QEMU_only": true,
+  "physical_NPU_tested": false,
+  "commit": "e8a0b8389d2af437106796debf69c831c94ef532"
+}
