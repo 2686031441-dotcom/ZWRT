@@ -37,12 +37,12 @@ $(eval $(call KernelPackage,zte-npu))
 define KernelPackage/zte-zx279201
   SUBMENU:=Network Devices
   TITLE:=ZTE ZX279201 companion switch management interface
-  DEPENDS:=@TARGET_zte
+  DEPENDS:=@TARGET_zte @GPIO_SUPPORT
   KCONFIG:=CONFIG_SPI_ZX279133_SSP=m CONFIG_MFD_ZX279201=m
   FILES:= \
 	$(LINUX_DIR)/drivers/spi/spi-zx279133-ssp.ko \
 	$(LINUX_DIR)/drivers/mfd/zx279201.ko
-  AUTOLOAD:=$(call AutoLoad,29,spi-zx279133-ssp zx279201)
+  AUTOLOAD:=$(call AutoLoad,29,spi-zx279133-ssp zx279201,1)
 endef
 
 define KernelPackage/zte-zx279201/description

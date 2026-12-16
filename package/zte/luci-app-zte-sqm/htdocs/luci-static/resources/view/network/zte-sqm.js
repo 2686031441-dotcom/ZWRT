@@ -12,6 +12,125 @@
 
 var CUSTOM_OAF_PATH = '/etc/sqm-npu/custom_oaf.cfg';
 var OAF_DB_PATH = '/etc/sqm-npu/oaf.db';
+var OAF_DB_STAGE_PATH = '/tmp/sqm-npu-oaf.db.upload';
+
+/* Optional app-icon pack carried inside the user's oaf.db (ZOAF v3):
+ * zte-core extracts it to /tmp/run/sqm-npu-icons, and the static path
+ * /luci-static/resources/zte-sqm-icons is a symlink to that tmpfs dir.
+ * The repo/firmware carry zero icon assets; without an icon pack every
+ * chip renders as plain text. Sprite/apps.json URLs are cache-busted
+ * with the oaf.db CRC/size so replacing oaf.db refreshes immediately. */
+var APP_ICON_MAP = {};
+var APP_ICON_SPRITE = '';
+var APP_ICON_COLS = 24;
+var APP_ICON_VER = '';
+var APP_ICON_LOADING = false;
+var APP_ICON_LOADING_VER = '';
+var APP_ICON_REQ_SEQ = 0;
+var APP_ICON_FAIL_VER = '';
+var APP_ICON_RETRY_AT = 0;
+
+function resetIconPack() {
+	APP_ICON_REQ_SEQ++;
+	APP_ICON_MAP = {};
+	APP_ICON_SPRITE = '';
+	APP_ICON_COLS = 24;
+	APP_ICON_VER = '';
+	APP_ICON_LOADING = false;
+	APP_ICON_LOADING_VER = '';
+	APP_ICON_FAIL_VER = '';
+	APP_ICON_RETRY_AT = 0;
+}
+
+function loadIconPack(cfg, onReady) {
+	if (!cfg || !cfg.oaf_db_present || cfg.oaf_db_valid === false ||
+	    cfg.oaf_db_enabled === false || cfg.oaf_db_icons !== true) {
+		resetIconPack();
+		return;
+	}
+	var ver = String(Number(cfg.oaf_db_crc) || 0) + '_' +
+		String(Number(cfg.oaf_db_size) || 0) + '_' +
+		String(Number(cfg.oaf_db_icon_bytes) || 0);
+	if (ver === APP_ICON_VER && APP_ICON_SPRITE)
+		return;
+	if (APP_ICON_VER && ver !== APP_ICON_VER) {
+		APP_ICON_MAP = {};
+		APP_ICON_SPRITE = '';
+		APP_ICON_VER = '';
+	}
+	if (APP_ICON_LOADING && APP_ICON_LOADING_VER === ver)
+		return;
+	if (APP_ICON_FAIL_VER === ver && Date.now() < APP_ICON_RETRY_AT)
+		return;
+	if (typeof fetch !== 'function' || typeof L === 'undefined' || !L ||
+	    typeof L.resource !== 'function')
+		return;
+	var reqSeq = ++APP_ICON_REQ_SEQ;
+	APP_ICON_LOADING = true;
+	APP_ICON_LOADING_VER = ver;
+	var verParam = encodeURIComponent(ver);
+	fetch(L.resource('zte-sqm-icons/apps.json') + '?v=' + verParam)
+		.then(function(r) { return r && r.ok ? r.json() : null; })
+		.then(function(j) {
+			if (reqSeq !== APP_ICON_REQ_SEQ)
+				return;
+			var spriteUrl = L.resource('zte-sqm-icons/sprite.webp') + '?v=' + verParam;
+			if (j && j.apps && typeof j.apps === 'object' && !Array.isArray(j.apps) &&
+			    !/['"()\\\r\n]/.test(spriteUrl)) {
+				var cols = Math.floor(Number(j.cols));
+				APP_ICON_MAP = j.apps;
+				APP_ICON_COLS = (isFinite(cols) && cols >= 1 && cols <= 256) ? cols : 24;
+				APP_ICON_SPRITE = spriteUrl;
+				APP_ICON_VER = ver;
+				APP_ICON_FAIL_VER = '';
+				APP_ICON_RETRY_AT = 0;
+				if (typeof onReady === 'function')
+					onReady();
+			} else {
+				APP_ICON_MAP = {};
+				APP_ICON_SPRITE = '';
+				APP_ICON_VER = '';
+				APP_ICON_FAIL_VER = ver;
+				APP_ICON_RETRY_AT = Date.now() + 15000;
+			}
+		})
+		.catch(function() {
+			if (reqSeq !== APP_ICON_REQ_SEQ)
+				return;
+			APP_ICON_MAP = {};
+			APP_ICON_SPRITE = '';
+			APP_ICON_VER = '';
+			APP_ICON_FAIL_VER = ver;
+			APP_ICON_RETRY_AT = Date.now() + 15000;
+		})
+		.then(function() {
+			if (reqSeq === APP_ICON_REQ_SEQ) {
+				APP_ICON_LOADING = false;
+				APP_ICON_LOADING_VER = '';
+			}
+		});
+}
+
+function appIconEl(appId) {
+	if (!appId || !APP_ICON_SPRITE)
+		return null;
+	var key = String(appId);
+	if (!Object.prototype.hasOwnProperty.call(APP_ICON_MAP, key))
+		return null;
+	var pos = APP_ICON_MAP[key];
+	if (!Array.isArray(pos) || pos.length < 2)
+		return null;
+	var col = Number(pos[0]);
+	var row = Number(pos[1]);
+	if (!isFinite(col) || !isFinite(row) || col < 0 || row < 0)
+		return null;
+	return E('span', {
+		'class': 'zsqm-appico',
+		'style': 'background-image:url(\'' + APP_ICON_SPRITE + '\');' +
+			'background-size:' + (APP_ICON_COLS * 16) + 'px auto;' +
+			'background-position:-' + (col * 16) + 'px -' + (row * 16) + 'px;'
+	});
+}
 
 var callUciCommit = rpc.declare({
 	object: 'uci',
@@ -158,6 +277,271 @@ function fmtDuration(sec) {
 	return h + '小时' + (rm > 0 ? (rm + '分') : '');
 }
 
+/* =====================================================================
+ * 实时 OAF 应用命中排行：按应用合并 + 点击展开每终端用量明细
+ *
+ * 数据源（sqm-npu-ctl mac-snap）：
+ *   clients[].apps[] = { app_id, cat_id, cat_name, app_name, label,
+ *                        custom, queue, hits, active_sec, bytes }
+ * 降级数据源（sqm-npu-ctl status）：
+ *   app_hits[] = { kind, app_id, cat_id, custom, name, queue, hits }
+ *   —— 仅全局命中、无终端维度，按应用合并后展示但无法给出每终端明细。
+ *
+ * 以下聚合/排序函数均为纯数据函数（不触碰 DOM），便于
+ * _review/sqm-merge 离线 fixture 直接加载本文件调用验证。
+ * ===================================================================== */
+
+/* 合并键：有 app_id 时按 app_id 合并（同一应用跨终端/跨队列只保留一条）；
+ * app_id=0 的未归类/扩展流量按 cat_id + label 合并，避免误合不同应用。 */
+function appRankKey(ap) {
+	var aid = Number(ap && ap.app_id) || 0;
+	if (aid > 0)
+		return 'app:' + aid;
+	return 'cat:' + (Number(ap && ap.cat_id) || 0) + '|' +
+		String((ap && (ap.label || ap.app_name)) || '');
+}
+
+function appRankCatName(catId, catName) {
+	var nm = String(catName == null ? '' : catName).trim();
+	if (nm)
+		return nm;
+	var cid = Number(catId) || 0;
+	for (var i = 0; i < ALL_CAT_DEFS.length; i++) {
+		if (ALL_CAT_DEFS[i].id === cid)
+			return ALL_CAT_DEFS[i].name;
+	}
+	return cid > 0 ? ('分类 #' + cid) : '其他流量';
+}
+
+function appRankQueueList(queues) {
+	var qs = [];
+	(Array.isArray(queues) ? queues : []).forEach(function(q) {
+		var n = Number(q);
+		if (isFinite(n) && n >= 0 && qs.indexOf(n) < 0)
+			qs.push(n);
+	});
+	qs.sort(function(a, b) { return a - b; });
+	return qs;
+}
+
+/* 单队列显示 Q4，多队列显示 Q2/Q4，超过 4 个显示“多队列” */
+function appRankQueueText(queues) {
+	var qs = appRankQueueList(queues);
+	if (!qs.length)
+		return '—';
+	if (qs.length <= 4)
+		return qs.map(function(q) { return 'Q' + q; }).join('/');
+	return '多队列';
+}
+
+/* 后端字符串一律走显式文本节点。
+ * LuCI 24.10/主干 dom.append() 实测：数组子项里的字符串会经
+ * document.createTextNode() 渲染，但“单个字符串标量子项”会走 node.innerHTML；
+ * 因此 hostname/ip/mac/应用名等不可信字符串绝不以标量字符串形式传给 E()。 */
+function appRankTextNode(v) {
+	var s = (v === null || v === undefined) ? '' : String(v);
+	if (typeof document !== 'undefined' && document &&
+	    typeof document.createTextNode === 'function')
+		return document.createTextNode(s);
+	return s;
+}
+
+/* 应用标题：优先使用后端完整 label（形如“影音流媒 · 抖音”） */
+function appRankTitle(item) {
+	var label = String((item && item.label) || '').trim();
+	if (label && label.indexOf('·') >= 0)
+		return label;
+	var cat = String((item && item.catName) || '').trim();
+	var app = String((item && (item.appName || item.label)) || '').trim();
+	if (cat && app && cat !== app)
+		return cat + ' · ' + app;
+	return app || cat || '网络应用';
+}
+
+/* 按 app_id（app_id=0 时按 cat_id+label）合并 mac-snap 各终端 apps[] */
+function aggregateAppRank(clients) {
+	var src = Array.isArray(clients) ? clients : [];
+	var byKey = {};
+	var out = [];
+
+	src.forEach(function(cl) {
+		if (!cl || typeof cl !== 'object')
+			return;
+		var apps = Array.isArray(cl.apps) ? cl.apps : [];
+		var mac = String(cl.mac || '').toLowerCase();
+		var hostname = String(cl.hostname == null ? '' : cl.hostname);
+		var ip = String(cl.ip || '');
+		apps.forEach(function(ap) {
+			if (!ap || typeof ap !== 'object')
+				return;
+			var hits = Number(ap.hits) || 0;
+			var bytes = Number(ap.bytes) || 0;
+			var asec = Number(ap.active_sec) || 0;
+			if (hits <= 0 && bytes <= 0)
+				return;
+			var key = appRankKey(ap);
+			var item = byKey[key];
+			if (!item) {
+				item = byKey[key] = {
+					key: key,
+					appId: Number(ap.app_id) || 0,
+					catId: Number(ap.cat_id) || 0,
+					catName: appRankCatName(ap.cat_id, ap.cat_name),
+					label: cleanAppLabel(ap.label || ap.app_name || ''),
+					appName: cleanAppLabel(ap.app_name || ap.label || ''),
+					custom: !!ap.custom,
+					totalHits: 0,
+					totalBytes: 0,
+					totalActiveSec: 0,
+					queues: [],
+					clients: []
+				};
+				out.push(item);
+			}
+			item.totalHits += hits;
+			item.totalBytes += bytes;
+			item.totalActiveSec += asec;
+			if (ap.custom)
+				item.custom = true;
+			var q = Number(ap.queue);
+			if (isFinite(q) && q >= 0 && item.queues.indexOf(q) < 0)
+				item.queues.push(q);
+
+			/* 同一终端可能因多条命中/多队列出现多次，按 mac 合并为一行 */
+			var cr = null;
+			for (var ci = 0; ci < item.clients.length; ci++) {
+				if (item.clients[ci].mac === mac) {
+					cr = item.clients[ci];
+					break;
+				}
+			}
+			if (!cr) {
+				cr = {
+					mac: mac,
+					ip: ip,
+					hostname: hostname,
+					queues: [],
+					hits: 0,
+					bytes: 0,
+					activeSec: 0
+				};
+				item.clients.push(cr);
+			}
+			if (!cr.hostname && hostname)
+				cr.hostname = hostname;
+			if (!cr.ip && ip)
+				cr.ip = ip;
+			cr.hits += hits;
+			cr.bytes += bytes;
+			cr.activeSec += asec;
+			if (isFinite(q) && q >= 0 && cr.queues.indexOf(q) < 0)
+				cr.queues.push(q);
+		});
+	});
+
+	out.forEach(function(item) {
+		item.queues = appRankQueueList(item.queues);
+		item.clients.forEach(function(cr) { cr.queues = appRankQueueList(cr.queues); });
+		item.clientCount = item.clients.length;
+		item.clients.sort(function(a, b) {
+			return (b.bytes - a.bytes) || (b.hits - a.hits) || (b.activeSec - a.activeSec);
+		});
+	});
+
+	/* 主排序：命中流数降序，其次流量降序，最后按名称保证稳定 */
+	out.sort(function(a, b) {
+		return (b.totalHits - a.totalHits) || (b.totalBytes - a.totalBytes) ||
+			(a.label < b.label ? -1 : (a.label > b.label ? 1 : 0));
+	});
+	return out;
+}
+
+/* 降级：仅 status.app_hits（无终端维度）时按同一合并键去掉重复应用条目 */
+function aggregateLegacyAppHits(appHits) {
+	var src = Array.isArray(appHits) ? appHits : [];
+	var byKey = {};
+	var out = [];
+
+	src.forEach(function(ah) {
+		if (!ah || typeof ah !== 'object')
+			return;
+		var hits = Number(ah.hits) || 0;
+		if (hits <= 0)
+			return;
+		var aid = Number(ah.app_id) || 0;
+		var cid = Number(ah.cat_id) || 0;
+		var label = cleanAppLabel(ah.name || '其他流量 · 未归类流量');
+		var key = aid > 0 ? ('app:' + aid) : ('cat:' + cid + '|' + label);
+		var item = byKey[key];
+		if (!item) {
+			var shortName = label.indexOf('·') >= 0
+				? label.split('·').pop().trim()
+				: label;
+			item = byKey[key] = {
+				key: key,
+				appId: aid,
+				catId: cid,
+				catName: appRankCatName(cid, ''),
+				label: label,
+				appName: shortName || label,
+				custom: !!ah.custom,
+				totalHits: 0,
+				totalBytes: 0,
+				totalActiveSec: 0,
+				queues: [],
+				clients: [],
+				clientCount: 0,
+				legacy: true
+			};
+			out.push(item);
+		}
+		item.totalHits += hits;
+		var q = Number(ah.queue);
+		if (isFinite(q) && q >= 0 && item.queues.indexOf(q) < 0)
+			item.queues.push(q);
+	});
+
+	out.forEach(function(item) { item.queues = appRankQueueList(item.queues); });
+	out.sort(function(a, b) {
+		return (b.totalHits - a.totalHits) ||
+			(a.label < b.label ? -1 : (a.label > b.label ? 1 : 0));
+	});
+	return out;
+}
+
+function appRankClientCount(clients) {
+	var seen = {};
+	var n = 0;
+	(Array.isArray(clients) ? clients : []).forEach(function(cl) {
+		var m = String((cl && cl.mac) || '').toLowerCase();
+		if (m && !seen[m]) {
+			seen[m] = 1;
+			n++;
+		}
+	});
+	return n;
+}
+
+/* 弹窗明细行：按 bytes 降序，其次 hits */
+function appRankDetailRows(item) {
+	var rows = (item && Array.isArray(item.clients)) ? item.clients.slice() : [];
+	rows.sort(function(a, b) {
+		return (b.bytes - a.bytes) || (b.hits - a.hits) || (b.activeSec - a.activeSec);
+	});
+	return rows;
+}
+
+/* 统一入口：merge = mac-snap 每终端数据可用；legacy = 仅 status.app_hits；empty = 无数据 */
+function buildAppRankPlan(appHits, clients) {
+	var merged = aggregateAppRank(clients);
+	if (merged.length)
+		return { mode: 'merge', items: merged, clientCount: appRankClientCount(clients) };
+	var legacy = aggregateLegacyAppHits(appHits);
+	if (legacy.length)
+		return { mode: 'legacy', items: legacy, clientCount: 0 };
+	return { mode: 'empty', items: [], clientCount: 0 };
+}
+
 var ALL_CAT_DEFS = [
 	{ id: 1, name: '游戏对战', color: '#ef4444' },
 	{ id: 2, name: '实时通话', color: '#f97316' },
@@ -225,6 +609,109 @@ function svgEl(tag, attrs, children) {
 		el.textContent = children;
 	}
 	return el;
+}
+
+function dbIconSvg(size) {
+	var s = size || 14;
+	return svgEl('svg', {
+		'width': s,
+		'height': s,
+		'viewBox': '0 0 16 16',
+		'fill': 'none',
+		'stroke': 'currentColor',
+		'stroke-width': '1.4',
+		'stroke-linecap': 'round',
+		'stroke-linejoin': 'round',
+		'aria-hidden': 'true',
+		'style': 'flex-shrink:0;display:inline-block;vertical-align:middle;'
+	}, [
+		svgEl('ellipse', { 'cx': '8', 'cy': '3.5', 'rx': '5.5', 'ry': '2' }),
+		svgEl('path', { 'd': 'M2.5 3.5v9c0 1.1 2.46 2 5.5 2s5.5-.9 5.5-2v-9' }),
+		svgEl('path', { 'd': 'M2.5 8c0 1.1 2.46 2 5.5 2s5.5-.9 5.5-2' })
+	]);
+}
+
+function isUploadCancelled(err) {
+	if (!err) return true;
+	var msg = String(err.message || err);
+	return msg === 'null' || /cancel/i.test(msg);
+}
+
+function describeOafDb(cfg) {
+	var present = !!cfg.oaf_db_present;
+	var valid = present && (cfg.oaf_db_valid !== false);
+	var enabled = cfg.oaf_db_enabled !== false;
+	var ver = Number(cfg.oaf_db_ver) || 0;
+	var size = Number(cfg.oaf_db_size) || 0;
+	var apps = Number(cfg.oaf_db_apps) || 0;
+	var domains = Number(cfg.oaf_db_domains) || 0;
+	var sigs = Number(cfg.oaf_db_sigs) || 0;
+	var rules = domains + sigs;
+	var hasIcons = !!(valid && cfg.oaf_db_icons === true);
+	var iconBytes = Number(cfg.oaf_db_icon_bytes) || 0;
+	var iconNote = hasIcons ? (' · 含图标包' + (iconBytes ? (' (' + fmtBytes(iconBytes) + ')') : '')) : '';
+	var verLabel = ver ? ('ZOAF v' + ver) : 'ZOAF';
+	var info = {
+		present: present,
+		valid: valid,
+		enabled: enabled,
+		ver: ver,
+		size: size,
+		apps: apps,
+		domains: domains,
+		sigs: sigs,
+		rules: rules,
+		hasIcons: hasIcons,
+		iconBytes: iconBytes
+	};
+
+	if (!present) {
+		info.pillCls = 'zsqm-pill-off';
+		info.boxCls = '';
+		info.tagCls = 'zsqm-tag-neutral';
+		info.tagText = '未安装';
+		info.shortText = 'oaf.db · 未安装';
+		info.kpiText = 'oaf.db 未安装';
+		info.detailText = '未检测到外部编译规则库 /etc/sqm-npu/oaf.db；可点击「上传 oaf.db」导入 ZOAF v2/v3 规则包（v3 可含应用图标包），或在下方编写 custom_oaf.cfg。';
+	} else if (!valid) {
+		info.pillCls = 'zsqm-pill-warn';
+		info.boxCls = 'is-err';
+		info.tagCls = 'zsqm-tag-err';
+		info.tagText = '校验失败';
+		info.shortText = 'oaf.db · 格式异常';
+		info.kpiText = 'oaf.db 校验失败 (' + fmtBytes(size) + ')';
+		info.detailText = '文件存在（' + fmtBytes(size) + '），但 ZOAF 头部或 CRC32 校验未通过，请重新上传合法 oaf.db 或点击移除。';
+	} else if (!enabled) {
+		info.pillCls = 'zsqm-pill-warn';
+		info.boxCls = 'is-warn';
+		info.tagCls = 'zsqm-tag-warn';
+		info.tagText = verLabel + ' · 已禁用';
+		info.shortText = 'oaf.db · 已禁用 (' + fmtBytes(size) + ')';
+		info.kpiText = 'oaf.db 已禁用 · ' + fmtBytes(size);
+		info.detailText = verLabel + ' · ' + fmtBytes(size) + ' · ' + apps + ' 应用 / ' + domains + ' 域名 / ' + sigs + ' 特征' + iconNote + '（已在高级参数中关闭加载）。';
+	} else {
+		info.pillCls = 'zsqm-pill-ok';
+		info.boxCls = 'is-ok';
+		info.tagCls = 'zsqm-tag-ok';
+		info.tagText = verLabel + ' · 已就绪';
+		info.shortText = 'oaf.db · ' + (apps ? (apps + ' 应用') : (rules + ' 规则')) + ' (' + fmtBytes(size) + ')';
+		info.kpiText = 'oaf.db ' + verLabel + ' · ' + fmtBytes(size) + ' (' + apps + ' 应用/' + rules + ' 规则)';
+		info.detailText = verLabel + ' · 体积 ' + fmtBytes(size) + ' · 收录 ' + apps + ' 款应用 · ' + domains + ' 条域名规则 · ' + sigs + ' 条七层特征' + iconNote + '（升级保留）。';
+	}
+	return info;
+}
+
+function describeDsBtStatus(cfg, queueSplit) {
+	if (!queueSplit) return '';
+	var mode = Number(cfg.ds_bt_mode);
+	var lvl = Number(cfg.hi_prio_level) || 0;
+	if (mode === 0) return '下行压制：仅 DWRR';
+	if (mode === 2) return '下行压制：BT 软队列';
+	if (mode === 1) {
+		return '下行压制：恒定 PLCR' + (cfg.ds_bt_rate_kbps ? (' (BT ' + fmtKbps(cfg.ds_bt_rate_kbps) + ')') : '');
+	}
+	var stageText = lvl >= 2 ? '重度压制 Q7+Q6' : (lvl === 1 ? '轻度压制 Q7' : '闲时满速');
+	return '下行压制：三阶智能 · ' + stageText;
 }
 
 var STYLESHEET = (function() {
@@ -336,6 +823,16 @@ var STYLESHEET = (function() {
 		'.zsqm-pill-ok { background:var(--zsqm-ok-bg); color:var(--zsqm-ok-fg); border:1px solid var(--zsqm-ok-border); }',
 		'.zsqm-pill-warn { background:var(--zsqm-warn-bg); color:var(--zsqm-warn-fg); border:1px solid var(--zsqm-warn-border); }',
 		'.zsqm-pill-off { background:var(--zsqm-neutral-bg); color:var(--zsqm-neutral-fg); border:1px solid var(--zsqm-neutral-border); }',
+		'.zsqm-pill-click { cursor:pointer; transition:opacity .15s ease, transform .12s ease; }',
+		'.zsqm-pill-click:hover { opacity:0.86; transform:translateY(-1px); }',
+		'.zsqm-db-card { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; padding:12px 14px; border-radius:10px; background:var(--zsqm-surface-alt); border:1px solid var(--zsqm-border); margin-bottom:12px; }',
+		'.zsqm-db-card-main { display:flex; align-items:center; gap:12px; min-width:0; flex:1 1 280px; }',
+		'.zsqm-db-icon-box { width:40px; height:40px; border-radius:10px; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0; border:1px solid var(--zsqm-border); background:var(--zsqm-surface); color:var(--zsqm-text-muted); }',
+		'.zsqm-db-icon-box.is-ok { background:var(--zsqm-ok-bg); border-color:var(--zsqm-ok-border); color:var(--zsqm-ok-fg); }',
+		'.zsqm-db-icon-box.is-warn { background:var(--zsqm-warn-bg); border-color:var(--zsqm-warn-border); color:var(--zsqm-warn-fg); }',
+		'.zsqm-db-icon-box.is-err { background:var(--zsqm-err-bg); border-color:var(--zsqm-err-border); color:var(--zsqm-err-fg); }',
+		'.zsqm-btn-icon { display:inline-flex !important; align-items:center; gap:5px; }',
+		'.zsqm-inline-meta { display:inline-flex; align-items:center; gap:4px; vertical-align:middle; }',
 		'.zsqm-nav { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(165px,100%),1fr)); gap:10px; margin-bottom:16px; }',
 		'.zsqm-tab { cursor:pointer; padding:12px 14px; border-radius:12px; background:var(--zsqm-surface); color:var(--zsqm-text); border:1.5px solid var(--zsqm-border); transition:all 0.16s ease; display:flex; flex-direction:column; gap:4px; }',
 		'.zsqm-tab:hover { background:var(--zsqm-surface-hover); color:var(--zsqm-text); border-color:var(--zsqm-accent-border); transform:translateY(-1px); }',
@@ -355,6 +852,7 @@ var STYLESHEET = (function() {
 		'.zsqm-bar-fill { height:100%; border-radius:999px; transition:width 0.25s ease; }',
 		'.zsqm-chips { display:flex; flex-wrap:wrap; gap:8px; }',
 		'.zsqm-chip { display:inline-flex; align-items:center; gap:6px; padding:5px 10px; border-radius:8px; font-size:12px; background:var(--zsqm-surface-subtle); color:var(--zsqm-text); border:1px solid var(--zsqm-border); }',
+		'.zsqm-appico { display:inline-block; width:16px; height:16px; flex:0 0 16px; border-radius:3px; background-repeat:no-repeat; }',
 		'.zsqm-chip-cust { background:var(--zsqm-warn-bg); color:var(--zsqm-warn-fg); border-color:var(--zsqm-warn-border); }',
 		'.zsqm-chip-cat { display:inline-flex; align-items:center; gap:5px; padding:4px 9px; border-radius:6px; background:var(--zsqm-surface); color:var(--zsqm-text); border:1px solid var(--zsqm-border); font-size:12px; cursor:pointer; }',
 		'.zsqm-chip-app { display:inline-flex; align-items:center; gap:5px; padding:4px 9px; border-radius:6px; background:var(--zsqm-info-bg); color:var(--zsqm-info-fg); border:1px solid var(--zsqm-info-border); font-size:12px; cursor:pointer; }',
@@ -425,16 +923,16 @@ var STYLESHEET = (function() {
 		'.zsqm-wrap select.cbi-input-select, .zsqm-modal select, .zsqm-field select { background-color:var(--zsqm-input-bg) !important; background-image:url("data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' width=\'12\' height=\'12\' viewBox=\'0 0 12 12\'%3E%3Cpath fill=\'%2364748b\' d=\'M2.5 4.5 6 8l3.5-3.5z\'/%3E%3C/svg%3E") !important; background-repeat:no-repeat !important; background-position:right 8px center !important; background-size:12px 12px !important; padding:5px 28px 5px 8px !important; min-height:32px; height:auto !important; line-height:1.4 !important; appearance:none; -webkit-appearance:none; }',
 		'.zsqm-wrap select option, .zsqm-modal select option { background-color:var(--zsqm-surface); color:var(--zsqm-text); }',
 		'.zsqm-wrap input[type="checkbox"], .zsqm-modal input[type="checkbox"], .zsqm-wrap input[type="radio"], .zsqm-modal input[type="radio"] { width:15px !important; height:15px !important; min-width:15px !important; min-height:15px !important; padding:0 !important; margin:0 !important; flex:0 0 auto; }',
-		'#modal_overlay > .modal.zsqm-modal { display:flex; flex-direction:column; align-items:stretch; flex-wrap:nowrap; width:min(680px, calc(100% - 1rem)); max-width:calc(100% - 1rem); max-height:calc(100vh - 5.5rem); max-height:calc(100dvh - 5.5rem); margin:0.75rem auto; padding:14px 16px; background:var(--zsqm-surface); color:var(--zsqm-text); border:1px solid var(--zsqm-border); border-radius:10px; overflow:hidden; box-sizing:border-box; }',
+		'#modal_overlay > .modal.zsqm-modal { display:flex; flex-direction:column; align-items:stretch; flex-wrap:nowrap; width:min(680px, calc(100% - 1rem)); max-width:calc(100% - 1rem); max-height:none; margin:0.75rem auto; padding:14px 16px; background:var(--zsqm-surface); color:var(--zsqm-text); border:1px solid var(--zsqm-border); border-radius:10px; overflow:visible; box-sizing:border-box; }',
 		'#modal_overlay > .modal.zsqm-modal-wide { width:min(880px, calc(100% - 1rem)); max-width:calc(100% - 1rem); }',
 		'.zsqm-modal > h4 { flex:0 0 auto; margin:0 0 10px 0; color:var(--zsqm-text); font-size:15px; font-weight:700; line-height:1.35; }',
-		'.zsqm-modal > .zsqm-modal-body, .zsqm-modal-body { flex:1 1 auto; min-height:0; min-width:0; overflow-y:auto; overflow-x:hidden; padding-right:2px; margin-bottom:0; display:flex; flex-direction:column; gap:10px; color:var(--zsqm-text); }',
+		'.zsqm-modal > .zsqm-modal-body, .zsqm-modal-body { flex:1 1 auto; min-height:0; min-width:0; overflow:visible; padding-right:2px; margin-bottom:0; display:flex; flex-direction:column; gap:10px; color:var(--zsqm-text); }',
 		'.zsqm-modal > .zsqm-modal-foot, .zsqm-modal-foot { flex:0 0 auto; float:none; display:flex; flex-wrap:wrap; justify-content:flex-end; align-items:center; gap:8px; margin:10px 0 0 0; padding-top:10px; border-top:1px solid var(--zsqm-border-soft); }',
 		'.zsqm-form-grid-2 { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:10px; }',
 		'.zsqm-field { display:flex; flex-direction:column; gap:4px; min-width:0; font-size:12.5px; color:var(--zsqm-text-sec); }',
 		'.zsqm-field input:not([type="checkbox"]):not([type="radio"]):not(.cbi-button), .zsqm-field select, .zsqm-field textarea { width:100%; max-width:100%; min-width:0; box-sizing:border-box; background-color:var(--zsqm-input-bg); color:var(--zsqm-text); border:1px solid var(--zsqm-border); }',
 		'.zsqm-modal .zsqm-table th, .zsqm-modal .zsqm-table td { padding:7px 8px; }',
-		'@media (max-width: 640px) { .zsqm-form-grid-2 { grid-template-columns:1fr; } #modal_overlay > .modal.zsqm-modal { padding:12px; max-height:calc(100vh - 5rem); max-height:calc(100dvh - 5rem); margin:0.5rem auto; } .zsqm-modal .zsqm-table, .zsqm-modal .zsqm-table tbody { display:block; width:100%; } .zsqm-modal .zsqm-table thead { display:none; } .zsqm-modal .zsqm-table tr { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 10px; padding:8px 0; border-bottom:1px solid var(--zsqm-border-soft); } .zsqm-modal .zsqm-table td { display:block; padding:0; border-bottom:none; white-space:normal !important; } }'
+		'@media (max-width: 640px) { .zsqm-form-grid-2 { grid-template-columns:1fr; } #modal_overlay > .modal.zsqm-modal { padding:12px; max-height:none; margin:0.5rem auto; } .zsqm-modal .zsqm-table, .zsqm-modal .zsqm-table tbody { display:block; width:100%; } .zsqm-modal .zsqm-table thead { display:none; } .zsqm-modal .zsqm-table tr { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 10px; padding:8px 0; border-bottom:1px solid var(--zsqm-border-soft); } .zsqm-modal .zsqm-table td { display:block; padding:0; border-bottom:none; white-space:normal !important; } }'
 	].join('\n');
 })();
 
@@ -521,14 +1019,33 @@ return view.extend({
 		return s;
 	},
 
+	customTextLoaded: false,
+	customTextLoading: false,
+	overviewPollTick: 0,
+
+	ensureCustomOafLoaded: function() {
+		var self = this;
+		if (this.customTextLoaded || this.customTextLoading)
+			return Promise.resolve();
+		this.customTextLoading = true;
+		return L.resolveDefault(fs.read_direct(CUSTOM_OAF_PATH), '').then(function(txt) {
+			self.customTextLoading = false;
+			self.customTextLoaded = true;
+			if (!self.customTextRef)
+				self.customTextRef = { value: txt || '', dirty: false };
+			else if (!self.customTextRef.dirty)
+				self.customTextRef.value = txt || '';
+			if (self.activePanel === 'rules')
+				self.refreshActiveView(true);
+		});
+	},
+
 	load: function() {
 		var self = this;
 		return Promise.all([
 			uci.load('sqm-npu'),
 			self.execJson(['status'], {}),
-			self.execJson(['mac-snap'], { available: false, clients: [], rules: [] }),
-			L.resolveDefault(fs.read_direct(CUSTOM_OAF_PATH), ''),
-			L.resolveDefault(network.getNetworks(), [])
+			self.execJson(['mac-snap'], { available: false, clients: [], rules: [] })
 		]);
 	},
 
@@ -765,20 +1282,24 @@ return view.extend({
 		var enabled = hwSqm || !!cfg.enabled;
 		var queueSplit = enabled && !!cfg.queue_split;
 		var totalOaf = (Number(cfg.domain_rules) || 0) + (Number(cfg.sig_rules) || 0);
+		var isBalanced = String(cfg.profile || uci.get('sqm-npu', 'wan', 'profile') || 'smart') === 'balanced';
+		var dbInfo = describeOafDb(cfg);
 		var uciEn = uci.get('sqm-npu', 'wan', 'enabled') === '1';
 		var activeRules = (ms.rules || []).filter(function(r) { return !!r.active; }).length;
 		var modeText = !enabled
 			? '未启用 · 八队列均匀直通 (4096 B)'
 			: (queueSplit
 				? ('OAF 队列划分生效 · ' + totalOaf + ' 条规则')
-				: '均匀八队列 DWRR · 待加载 OAF 规则');
+				: (isBalanced
+					? '均衡直通模式 · 八队列 4096 B'
+					: '均匀八队列 DWRR · 待加载 OAF 规则'));
 		var modeCls = !enabled ? 'zsqm-pill-off' : (queueSplit ? 'zsqm-pill-ok' : 'zsqm-pill-warn');
 
 		var tabs = [
 			{
 				id: 'overview',
 				title: '1 · 流控总览',
-				badge: enabled ? (queueSplit ? '队列已划分' : '均匀队列') : '已停用',
+				badge: enabled ? (queueSplit ? '队列已划分' : (isBalanced ? '均衡直通' : '均匀队列')) : '已停用',
 				meta: enabled ? modeText : '在下方开启 NPU 硬件流控'
 			},
 			{
@@ -797,7 +1318,9 @@ return view.extend({
 				id: 'rules',
 				title: '4 · 应用规则中心',
 				badge: totalOaf + ' 条规则',
-				meta: '外部 oaf.db · 自定义 .cfg'
+				meta: dbInfo.present ? (dbInfo.shortText + ' · 自定义 .cfg') : '外部 oaf.db · 自定义 .cfg',
+				hasDbIcon: true,
+				dbOk: dbInfo.present && dbInfo.valid && dbInfo.enabled
 			},
 			{
 				id: 'flows',
@@ -813,12 +1336,25 @@ return view.extend({
 					E('span', {}, 'ZTE NPU 智能流控引擎'),
 					E('span', { 'class': 'zsqm-pill ' + (enabled ? 'zsqm-pill-ok' : (uciEn ? 'zsqm-pill-warn' : 'zsqm-pill-off')) },
 						enabled ? ('NPU 流控运行中 · ' + (cfg.wan_dev || 'auto')) : (uciEn ? _('Pending Apply / Rolled Back') : _('Disabled'))),
-					E('span', { 'class': 'zsqm-pill ' + modeCls }, modeText)
+					E('span', { 'class': 'zsqm-pill ' + modeCls }, modeText),
+					E('span', {
+						'class': 'zsqm-pill zsqm-pill-click ' + dbInfo.pillCls,
+						'title': dbInfo.detailText + '（点击跳转应用规则中心）',
+						'click': function() {
+							self.activePanel = 'rules';
+							self.ensureCustomOafLoaded();
+							self.refreshActiveView();
+						}
+					}, [
+						dbIconSvg(13),
+						E('span', {}, dbInfo.shortText)
+					])
 				]),
 				E('div', { 'class': 'zsqm-btn-row' }, [
 					ar && ar.running ? E('span', { 'class': 'zsqm-pill zsqm-pill-ok' },
 						'Autorate ' + (Number(ar.rtt_ms) || 0).toFixed(1) + ' ms (Δ+' + (Number(ar.delta_ms) || 0).toFixed(1) + ' ms)') : '',
 					E('button', {
+						'type': 'button',
 						'class': 'cbi-button',
 						'click': function() {
 							self.pollPaused = !self.pollPaused;
@@ -833,18 +1369,25 @@ return view.extend({
 					'class': 'zsqm-tab' + (active ? ' is-active' : ''),
 					'click': function() {
 						self.activePanel = t.id;
+						if (t.id === 'rules')
+							self.ensureCustomOafLoaded();
 						self.refreshActiveView();
 						if ((t.id === 'flows' && !self.lastConns) ||
 						    (t.id === 'behavior' && self.histRangeMode !== 'today') ||
 						    (t.id !== 'behavior' && self.histRangeMode !== 'today'))
-							self.fetchPanelData();
+							self.fetchPanelData(false);
 					}
 				}, [
 					E('div', { 'class': 'zsqm-tab-head' }, [
 						E('span', {}, t.title),
 						E('span', { 'class': 'zsqm-text-accent', 'style': 'font-size:11px;font-weight:600;' }, t.badge)
 					]),
-					E('div', { 'class': 'zsqm-tab-meta' }, t.meta)
+					E('div', { 'class': 'zsqm-tab-meta' }, t.hasDbIcon ? [
+						E('span', { 'class': 'zsqm-inline-meta ' + (t.dbOk ? 'zsqm-text-ok' : '') }, [
+							dbIconSvg(12),
+							E('span', {}, t.meta)
+						])
+					] : t.meta)
 				]);
 			}))
 		]);
@@ -883,26 +1426,39 @@ return view.extend({
 		var activePresetId = matchWeightPreset(presetBasis, Boolean(cfg.strict_q0));
 
 		var appHits = Array.isArray(st.app_hits) ? st.app_hits : [];
+		/* 优先用 mac-snap 每终端 apps[] 按应用合并；无客户端数据时回退 status.app_hits */
+		var appRank = buildAppRankPlan(appHits, (ms && Array.isArray(ms.clients)) ? ms.clients : []);
+		var dbInfo = describeOafDb(cfg);
+		var isBalanced = String(cfg.profile || uci.get('sqm-npu', 'wan', 'profile') || 'smart') === 'balanced';
+		var dsBtText = describeDsBtStatus(cfg, queueSplit);
 
 		return E('div', {}, [
 			E('div', { 'class': 'zsqm-kpis' }, [
 				E('div', { 'class': 'zsqm-card' }, [
 					E('div', { 'class': 'zsqm-kpi-lbl' }, '队列调度状态'),
 					E('div', { 'class': 'zsqm-kpi-val' },
-						queueSplit ? 'OAF 队列划分生效' : '八队列均匀 (4096 B)'),
+						queueSplit ? 'OAF 队列划分生效' : (isBalanced && enabled ? '均衡直通 (4096 B)' : '八队列均匀 (4096 B)')),
 					E('div', { 'class': 'zsqm-kpi-foot' },
 						!enabled
 							? '未启动流控：五元组哈希均匀分布至 Q0–Q7'
 							: (queueSplit
-								? ('OAF 规则驱动划分 · PLCR 桶 ' + (cfg.cap_buckets || 0) + '/' + (cfg.cap_buckets_max || 2028))
-								: '未加载 OAF 规则：保持均匀八队列，仅总带宽/主机限速生效'))
+								? ((dsBtText ? (dsBtText + ' · ') : '') + 'PLCR 桶 ' + (cfg.cap_buckets || 0) + '/' + (cfg.cap_buckets_max || 2028))
+								: (isBalanced
+									? '已手动切换为均衡直通模式（规则库保留在磁盘，切回智能优先即可恢复划分）'
+									: '未加载 OAF 规则：保持均匀八队列，仅总带宽/主机限速生效')))
 				]),
 				E('div', { 'class': 'zsqm-card' }, [
 					E('div', { 'class': 'zsqm-kpi-lbl' }, '零内置规则 · 外部 OAF 引擎'),
 					E('div', { 'class': 'zsqm-kpi-val' }, totalOaf + ' 条活动规则'),
-					E('div', { 'class': 'zsqm-kpi-foot' },
-						'oaf.db: ' + (cfg.oaf_db_present ? '已部署' : '未部署') +
-						' · 自定义 ' + (cfg.custom_oaf_lines || 0) + ' 行 (需启动且规则>0才划分队列)')
+					E('div', { 'class': 'zsqm-kpi-foot' }, [
+						E('span', {
+							'class': 'zsqm-inline-meta ' + (dbInfo.present && dbInfo.valid && dbInfo.enabled ? 'zsqm-text-ok' : (dbInfo.present && !dbInfo.valid ? 'zsqm-text-err' : ''))
+						}, [
+							dbIconSvg(13),
+							E('span', {}, dbInfo.kpiText)
+						]),
+						E('span', {}, ' · 自定义 ' + (cfg.custom_oaf_lines || 0) + ' 行')
+					])
 				]),
 				E('div', { 'class': 'zsqm-card' }, [
 					E('div', { 'class': 'zsqm-kpi-lbl' }, '上下行硬件整形带宽'),
@@ -978,22 +1534,32 @@ return view.extend({
 				E('div', { 'class': 'zsqm-sec-hd' }, [
 					E('div', { 'class': 'zsqm-sec-title' }, '实时 OAF 规则识别命中排行（分类 · 中文应用名称）'),
 					E('span', { 'class': 'zsqm-muted' },
-						'域名匹配 ' + (cnt.dpi_sni || 0) + ' · 七层特征匹配 ' + (cnt.dpi_sig || 0))
+						'域名匹配 ' + (cnt.dpi_sni || 0) + ' · 七层特征匹配 ' + (cnt.dpi_sig || 0) +
+						(appRank.mode === 'merge'
+							? (' · 已合并 ' + appRank.items.length + ' 个应用 / ' + appRank.clientCount + ' 台终端')
+							: (appRank.mode === 'legacy' ? ' · 设备侧全局聚合（无终端明细）' : '')))
 				]),
-				appHits.length ? E('div', { 'class': 'zsqm-chips' }, appHits.slice(0, 24).map(function(ah) {
-					var cleanNm = cleanAppLabel(ah.name || '其他流量 · 未归类流量');
+				appRank.items.length ? E('div', { 'class': 'zsqm-chips' }, appRank.items.slice(0, 24).map(function(item) {
+					var cardTitle = appRankTitle(item);
+					var queueTxt = appRankQueueText(item.queues);
+					var termText = item.clientCount > 0 ? (item.clientCount + ' 终端') : '';
 					return E('span', {
 						'class': 'zsqm-chip',
-						'style': ah.app_id > 0 ? 'cursor:pointer;' : '',
-						'title': ah.app_id > 0 ? '点击对该识别应用设置 NPU PLCR-4K 硬件限速' : '',
-						'click': ah.app_id > 0 ? function() {
-							self.openAppLimitModal({ app_id: ah.app_id, cat_id: ah.cat_id || 0, name: cleanNm, mac: 'any' });
-						} : null
+						'style': 'cursor:pointer;',
+						'title': (appRank.mode === 'merge'
+							? ('点击查看「' + cardTitle + '」在 ' + item.clientCount + ' 台终端上的用量明细（流数 / 活跃时长 / 字节 / 队列），弹窗内可下发 NPU 硬件限速')
+							: '点击查看「' + cardTitle + '」全局命中详情并设置 NPU PLCR-4K 硬件限速'),
+						'click': function() { self.openAppUsageModal(item, appRank.mode); }
 					}, [
-						E('strong', {}, [cleanNm]),
-						E('span', { 'class': 'zsqm-text-accent', 'style': 'font-weight:600;' }, 'Q' + (ah.queue || 0)),
-						E('span', { 'class': 'zsqm-muted' }, fmtCompactNum(ah.hits || 0) + ' 流')
-					]);
+						appIconEl(item.appId),
+						E('strong', {}, [appRankTextNode(cardTitle)]),
+						E('span', { 'class': 'zsqm-text-accent', 'style': 'font-weight:600;' }, queueTxt),
+						E('span', { 'class': 'zsqm-muted' }, fmtCompactNum(item.totalHits) + ' 流'),
+						termText ? E('span', { 'class': 'zsqm-muted' }, termText) : null,
+						(appRank.mode === 'merge' && item.totalBytes > 0)
+							? E('span', { 'class': 'zsqm-muted', 'style': 'font-variant-numeric:tabular-nums;' }, fmtBytes(item.totalBytes))
+							: null
+					].filter(function(x) { return x != null; }));
 				})) : E('div', { 'class': 'zsqm-muted' },
 					queueSplit
 						? '当前暂无应用命中记录，产生匹配 OAF 规则的业务流量后将在此实时显示。'
@@ -1073,18 +1639,22 @@ return view.extend({
 				E('div', { 'class': 'zsqm-btn-row' }, [
 					E('span', { 'class': 'zsqm-text-sec', 'style': 'font-size:12.5px;font-weight:700;' }, '查询日期：'),
 					E('button', {
+						'type': 'button',
 						'class': 'cbi-button zsqm-btn-sm' + (self.histRangeMode === 'today' ? ' cbi-button-action' : ''),
 						'click': function() { selectPreset('today'); }
 					}, '今天'),
 					E('button', {
+						'type': 'button',
 						'class': 'cbi-button zsqm-btn-sm' + (self.histRangeMode === '7d' ? ' cbi-button-action' : ''),
 						'click': function() { selectPreset('7d'); }
 					}, '近 7 天'),
 					E('button', {
+						'type': 'button',
 						'class': 'cbi-button zsqm-btn-sm' + (self.histRangeMode === '30d' ? ' cbi-button-action' : ''),
 						'click': function() { selectPreset('30d'); }
 					}, '近 30 天'),
 					E('button', {
+						'type': 'button',
 						'class': 'cbi-button zsqm-btn-sm' + (self.histRangeMode === 'custom' ? ' cbi-button-action' : ''),
 						'click': function() { selectPreset('custom'); }
 					}, '指定日期段'),
@@ -1093,6 +1663,7 @@ return view.extend({
 						E('span', { 'class': 'zsqm-muted' }, '至'),
 						customEndIn,
 						E('button', {
+							'type': 'button',
 							'class': 'cbi-button cbi-button-apply zsqm-btn-sm',
 							'click': function() {
 								var sv = String(customStartIn.value || '').trim();
@@ -1110,6 +1681,7 @@ return view.extend({
 				]),
 				E('div', { 'class': 'zsqm-btn-row' }, [
 					E('button', {
+						'type': 'button',
 						'class': 'cbi-button zsqm-btn-sm',
 						'click': function() {
 							return fs.exec('/usr/sbin/sqm-npu-ctl', ['hist-flush', '--force']).then(function(res) {
@@ -1117,10 +1689,10 @@ return view.extend({
 									throw new Error((res.stderr || res.stdout || '').trim() || ('exit ' + res.code));
 								var info = {};
 								try { info = JSON.parse(res.stdout || '{}'); } catch (e) {}
-								ui.addNotification(null, E('p', {},
+								ui.addTimeLimitedNotification(null, E('p', {},
 									info.flushed
 										? '已将当前未落盘行为统计安全写入 NAND（UBIFS 稀疏压缩）。'
-										: '当前无新增未落盘流量或历史归档未开启，已跳过写入以保护闪存。'), 'info');
+										: '当前无新增未落盘流量或历史归档未开启，已跳过写入以保护闪存。'), 3500, 'notice');
 								return self.fetchPanelData();
 							}).catch(function(err) {
 								ui.addNotification(null, E('p', {}, ['落盘失败：' + (err && err.message ? err.message : String(err))]), 'danger');
@@ -1128,6 +1700,7 @@ return view.extend({
 						}
 					}, '立即落盘'),
 					E('button', {
+						'type': 'button',
 						'class': 'cbi-button cbi-button-remove zsqm-btn-sm',
 						'click': function() { self.openHistClearModal(); }
 					}, '按日期清理')
@@ -1279,6 +1852,7 @@ return view.extend({
 						E('div', { 'class': 'zsqm-sec-title' }, '内网终端列表'),
 						E('div', { 'style': 'display:flex;gap:4px;' }, [
 							E('button', {
+								'type': 'button',
 								'class': 'cbi-button zsqm-btn-sm',
 								'title': '按当前累计流量重新排序列表',
 								'click': function() {
@@ -1287,6 +1861,7 @@ return view.extend({
 								}
 							}, '重排'),
 							E('button', {
+								'type': 'button',
 								'class': 'cbi-button cbi-button-reset zsqm-btn-sm',
 								'click': function() {
 									return self.runCtlAndRefresh(['mac-clear', 'all'], '已清空今日全部终端行为统计（历史归档不受影响）。');
@@ -1310,20 +1885,24 @@ return view.extend({
 							]),
 							E('div', { 'class': 'zsqm-btn-row' }, [
 								E('button', {
+									'type': 'button',
 									'class': 'cbi-button zsqm-btn-sm' + (self.pieDimension === 'app' ? ' cbi-button-action' : ''),
 									'click': function() { self.pieDimension = 'app'; self.refreshActiveView(); }
 								}, '按分类·应用'),
 								E('button', {
+									'type': 'button',
 									'class': 'cbi-button zsqm-btn-sm' + (self.pieDimension === 'cat' ? ' cbi-button-action' : ''),
 									'click': function() { self.pieDimension = 'cat'; self.refreshActiveView(); }
 								}, '按分类汇总'),
 								activeClient.mac !== 'ALL' ? E('button', {
+									'type': 'button',
 									'class': 'cbi-button cbi-button-apply zsqm-btn-sm',
 									'click': function() {
 										self.openMacPolicyModal(activeClient.mac, activeClient.hostname || activeClient.ip);
 									}
 								}, '配置精准管控/配额') : '',
 								activeClient.mac !== 'ALL' ? E('button', {
+									'type': 'button',
 									'class': 'cbi-button zsqm-btn-sm',
 									'click': function() {
 										return self.runCtlAndRefresh(['mac-clear', activeClient.mac], '已清空该终端今日行为统计。');
@@ -1436,25 +2015,30 @@ return view.extend({
 			'value': (self.histRangeMode !== 'today' && self.histEnd) ? self.histEnd : latest
 		});
 
+		var histErrEl = E('div', { 'class': 'alert-message warning', 'style': 'display:none;' });
+
 		var doPurge = function(args) {
+			histErrEl.style.display = 'none';
 			return fs.exec('/usr/sbin/sqm-npu-ctl', args).then(function(res) {
 				if (res && res.code !== 0)
 					throw new Error((res.stderr || res.stdout || '').trim() || ('exit ' + res.code));
 				var info = {};
 				try { info = JSON.parse(res.stdout || '{}'); } catch (e) {}
 				ui.hideModal();
-				ui.addNotification(null, E('p', {},
+				ui.addTimeLimitedNotification(null, E('p', {},
 					'已清理 ' + (Number(info.deleted_files) || 0) + ' 天历史归档，释放 ' +
 					fmtBytes(info.freed_bytes || 0) +
-					(info.cleared_live ? '，并同步清空今日内存统计。' : '。')), 'info');
+					(info.cleared_live ? '，并同步清空今日内存统计。' : '。')), 3500, 'notice');
 				return self.fetchPanelData();
 			}).catch(function(err) {
-				ui.addNotification(null, E('p', {}, ['按日期清理失败：' + (err && err.message ? err.message : String(err))]), 'danger');
+				histErrEl.textContent = '按日期清理失败：' + (err && err.message ? err.message : String(err));
+				histErrEl.style.display = '';
 			});
 		};
 
 		ui.showModal('手动按日期清理终端行为历史', [
 			E('div', { 'class': 'zsqm-modal-body' }, [
+				histErrEl,
 				E('div', { 'class': 'zsqm-muted' },
 					dates.length
 						? ('当前闪存已有归档：' + earliest + ' 至 ' + latest + '（共 ' + dates.length + ' 天，占用 ' + fmtBytes(hist.storage_bytes || 0) + '）。')
@@ -1503,40 +2087,47 @@ return view.extend({
 				E('div', { 'class': 'zsqm-muted' },
 					'提示：仅删除所选起止日期（含两端）对应的按天归档文件；若日期段覆盖今天，将同时清空今日内存统计。区间外的历史记录不受影响。')
 			]),
-			E('div', { 'class': 'zsqm-modal-foot right' }, [
-				E('button', { 'class': 'cbi-button', 'click': ui.hideModal }, _('Cancel')),
+			E('div', { 'class': 'zsqm-modal-foot button-row right' }, [
+				E('button', { 'type': 'button', 'class': 'btn cbi-button', 'click': ui.hideModal }, _('Cancel')),
 				E('button', {
-					'class': 'cbi-button cbi-button-reset',
+					'type': 'button',
+					'class': 'btn cbi-button cbi-button-reset',
 					'click': function() { return doPurge(['hist-clear', 'all']); }
 				}, '清空全部历史'),
 				E('button', {
-					'class': 'cbi-button',
+					'type': 'button',
+					'class': 'btn cbi-button',
 					'click': function() {
 						var sv = String(startIn.value || '').trim();
 						if (!/^\d{4}-\d{2}-\d{2}$/.test(sv)) {
-							ui.addNotification(null, E('p', {}, '请输入有效的开始日期（将清理严格早于该日期的旧归档）。'), 'warning');
+							histErrEl.textContent = '请输入有效的开始日期（将清理严格早于该日期的旧归档）。';
+							histErrEl.style.display = '';
 							return;
 						}
+						histErrEl.style.display = 'none';
 						return doPurge(['hist-clear', 'before', sv]);
 					}
 				}, '清理早于开始日期'),
 				E('button', {
-					'class': 'cbi-button cbi-button-remove',
+					'type': 'button',
+					'class': 'btn cbi-button cbi-button-remove',
 					'click': function() {
 						var sv = String(startIn.value || '').trim();
 						var ev = String(endIn.value || '').trim();
 						if (!/^\d{4}-\d{2}-\d{2}$/.test(sv) || !/^\d{4}-\d{2}-\d{2}$/.test(ev) || sv > ev) {
-							ui.addNotification(null, E('p', {}, '请输入有效的起止日期（开始日期不能晚于结束日期）。'), 'warning');
+							histErrEl.textContent = '请输入有效的起止日期（开始日期不能晚于结束日期）。';
+							histErrEl.style.display = '';
 							return;
 						}
+						histErrEl.style.display = 'none';
 						return doPurge(['hist-clear', sv, ev]);
 					}
 				}, '清理所选日期段')
 			])
-		], 'zsqm-modal');
+		], 'cbi-modal', 'zsqm-modal');
 	},
 
-	openAppLimitModal: function(opts) {
+	openAppLimitModal: function(opts, onCancel) {
 		var self = this;
 		opts = opts || {};
 		var ms = self.lastMacSnap || {};
@@ -1653,12 +2244,24 @@ return view.extend({
 			}, p[0]);
 		}));
 
+		var appLimErrEl = E('div', { 'class': 'alert-message warning', 'style': 'display:none;' });
+
 		var footerBtns = [
-			E('button', { 'class': 'cbi-button', 'click': ui.hideModal }, _('Cancel'))
+			E('button', {
+				'type': 'button',
+				'class': 'btn cbi-button',
+				'click': function() {
+					if (typeof onCancel === 'function')
+						onCancel();
+					else
+						ui.hideModal();
+				}
+			}, _('Cancel'))
 		];
 		if (curLim) {
 			footerBtns.push(E('button', {
-				'class': 'cbi-button cbi-button-remove',
+				'type': 'button',
+				'class': 'btn cbi-button cbi-button-remove',
 				'click': function() {
 					var tv = targetSel.value || initTargetVal;
 					var mv = scopeSel.value || 'any';
@@ -1668,13 +2271,16 @@ return view.extend({
 			}, '解除限速'));
 		}
 		footerBtns.push(E('button', {
-			'class': 'cbi-button cbi-button-save',
+			'type': 'button',
+			'class': 'btn cbi-button cbi-button-save',
 			'click': function() {
 				var tv = String(targetSel.value || '').trim();
 				if (!tv) {
-					ui.addNotification(null, E('p', {}, '请先选择需要限速的应用或分类。'), 'warning');
+					appLimErrEl.textContent = '请先选择需要限速的应用或分类。';
+					appLimErrEl.style.display = '';
 					return;
 				}
+				appLimErrEl.style.display = 'none';
 				var mv = scopeSel.value || 'any';
 				var uk = Math.max(0, parseInt(upIn.value, 10) || 0);
 				var dk = Math.max(0, parseInt(dnIn.value, 10) || 0);
@@ -1698,6 +2304,7 @@ return view.extend({
 
 		ui.showModal('NPU L7 应用 / 分类硬件限速（PLCR-4K）', [
 			E('div', { 'class': 'zsqm-modal-body' }, [
+				appLimErrEl,
 				E('div', { 'class': 'zsqm-muted' },
 					'直接将识别命中的应用或大类流绑定至 ZX279133 PLCR-4K 硬件双桶限速器，在 ZCAM/DDR 硬件快径内完成限速，零 CPU 负担且不影响同机其他正常业务满速运行（填 0 表示该方向不限速）。'),
 				E('label', { 'class': 'zsqm-field' }, [E('span', {}, '限速目标（应用或大类）：'), targetSel]),
@@ -1708,8 +2315,157 @@ return view.extend({
 				]),
 				E('div', {}, [E('span', { 'class': 'zsqm-muted' }, '常用带宽档位：'), presetRow])
 			]),
-			E('div', { 'class': 'zsqm-modal-foot right' }, footerBtns)
-		], 'zsqm-modal');
+			E('div', { 'class': 'zsqm-modal-foot button-row right' }, footerBtns)
+		], 'cbi-modal', 'zsqm-modal');
+	},
+
+	/* 点击“实时 OAF 规则识别命中排行”中合并后的应用：查看每终端用量明细。
+	 * mode: 'merge'  = mac-snap clients[].apps[]（有终端维度）
+	 *       'legacy' = status.app_hits 降级（仅全局命中，无终端维度）
+	 * 安全：应用名/分类名/主机名/IP/MAC 等后端字符串一律经 appRankTextNode()
+	 * 生成显式文本节点，不拼接 HTML、不依赖 E() 对字符串子节点的渲染方式。 */
+	openAppUsageModal: function(item, mode) {
+		var self = this;
+		if (!item)
+			return;
+
+		var merged = (mode === 'merge');
+		var title = appRankTitle(item);
+		var catName = appRankCatName(item.catId, item.catName);
+		var queueText = appRankQueueText(item.queues);
+		var rows = merged ? appRankDetailRows(item) : [];
+		var totalHits = Number(item.totalHits) || 0;
+		var totalBytes = Number(item.totalBytes) || 0;
+		var totalSec = Number(item.totalActiveSec) || 0;
+		var txt = appRankTextNode;
+
+		var summaryField = function(lbl, val) {
+			return E('div', { 'style': 'display:flex;flex-direction:column;gap:2px;min-width:0;' }, [
+				E('span', { 'class': 'zsqm-muted', 'style': 'font-size:11.5px;' }, txt(lbl)),
+				E('strong', { 'style': 'color:var(--zsqm-text);font-variant-numeric:tabular-nums;word-break:break-word;' }, txt(val))
+			]);
+		};
+
+		var summaryKids = [
+			summaryField('应用', title),
+			summaryField('分类', catName),
+			summaryField('队列', queueText),
+			summaryField('合计命中', fmtCompactNum(totalHits) + ' 流')
+		];
+		if (merged) {
+			summaryKids.push(summaryField('涉及终端', rows.length + ' 台'));
+			summaryKids.push(summaryField('流量合计', fmtBytes(totalBytes)));
+			summaryKids.push(summaryField('活跃时长合计', fmtDuration(totalSec)));
+		}
+
+		var bodyKids = [
+			E('div', {
+				'class': 'zsqm-subpanel',
+				'style': 'display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px 14px;'
+			}, summaryKids)
+		];
+
+		if (merged && rows.length) {
+			var bodyRows = rows.map(function(cl) {
+				var mainName = String(cl.hostname || '').trim() ||
+					String(cl.ip || '').trim() ||
+					String(cl.mac || '').trim() ||
+					'未知终端';
+				var subBits = [];
+				if (cl.ip && cl.ip !== mainName)
+					subBits.push(String(cl.ip));
+				if (cl.mac)
+					subBits.push(String(cl.mac));
+				var pct = totalBytes > 0
+					? (((Number(cl.bytes) || 0) * 100) / totalBytes).toFixed(1) + '%'
+					: '—';
+				return E('tr', {}, [
+					E('td', { 'style': 'word-break:break-word;' }, [
+						E('div', { 'style': 'font-weight:600;' }, txt(mainName)),
+						subBits.length
+							? E('div', { 'class': 'zsqm-muted', 'style': 'font-size:11.5px;word-break:break-all;' },
+								txt(subBits.join(' · ')))
+							: null
+					].filter(function(x) { return x != null; })),
+					E('td', {}, E('span', { 'class': 'zsqm-tag zsqm-tag-info' },
+						txt(appRankQueueText(cl.queues)))),
+					E('td', { 'style': 'font-variant-numeric:tabular-nums;white-space:nowrap;' },
+						txt(fmtCompactNum(cl.hits) + ' 流')),
+					E('td', { 'class': 'zsqm-text-teal', 'style': 'font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap;' },
+						txt(fmtDuration(cl.activeSec))),
+					E('td', { 'style': 'font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap;' },
+						txt(fmtBytes(cl.bytes))),
+					E('td', { 'class': 'zsqm-muted', 'style': 'text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;' },
+						txt(pct))
+				]);
+			});
+
+			var footRow = E('tr', { 'style': 'font-weight:700;' }, [
+				E('td', {}, txt('合计（' + rows.length + ' 台终端）')),
+				E('td', {}, txt(queueText)),
+				E('td', {}, txt(fmtCompactNum(totalHits) + ' 流')),
+				E('td', { 'class': 'zsqm-text-teal' }, txt(fmtDuration(totalSec))),
+				E('td', {}, txt(fmtBytes(totalBytes))),
+				E('td', { 'style': 'text-align:right;' }, txt('100%'))
+			]);
+
+			bodyKids.push(E('div', { 'class': 'zsqm-table-wrap' }, [
+				E('table', { 'class': 'zsqm-table' }, [
+					E('thead', {}, E('tr', {}, [
+						E('th', {}, '终端（主机名 / IP / MAC）'),
+						E('th', {}, '队列'),
+						E('th', {}, '流数'),
+						E('th', {}, '活跃时长'),
+						E('th', {}, '流量'),
+						E('th', { 'style': 'text-align:right;' }, '占该应用')
+					])),
+					E('tbody', {}, bodyRows),
+					E('tfoot', {}, footRow)
+				])
+			]));
+		} else if (merged) {
+			bodyKids.push(E('div', { 'class': 'zsqm-muted' },
+				txt('该应用暂无可用的每终端明细数据（mac-snap 未返回客户端应用统计），请稍后刷新重试。')));
+		} else {
+			bodyKids.push(E('div', { 'class': 'zsqm-muted', 'style': 'line-height:1.6;' }, [
+				txt('当前展示来自设备侧全局命中统计（sqm-npu-ctl status → app_hits），'),
+				txt('该数据不含每终端维度；待 mac-snap 客户端应用统计可用后将自动切换为按终端明细。')
+			]));
+		}
+
+		bodyKids.push(E('div', { 'class': 'zsqm-muted', 'style': 'font-size:11.5px;line-height:1.6;' },
+			txt(merged
+				? '明细口径：mac-snap clients[].apps[] 按应用跨终端合并；流数 = hits，活跃时长为各终端该应用活跃时长之和，流量为字节之和，按流量降序排列。'
+				: '设备侧全局命中按应用合并显示（同一应用的多条规则命中已累加）。')));
+
+		var footerBtns = [
+			E('button', { 'type': 'button', 'class': 'btn cbi-button', 'click': ui.hideModal }, '关闭')
+		];
+		if (Number(item.appId) > 0) {
+			footerBtns.push(E('button', {
+				'type': 'button',
+				'class': 'btn cbi-button cbi-button-action',
+				'click': function() {
+					self.openAppLimitModal({
+						app_id: Number(item.appId),
+						cat_id: Number(item.catId) || 0,
+						name: item.appName || title,
+						mac: 'any'
+					}, function() {
+						self.openAppUsageModal(item, mode);
+					});
+				}
+			}, '对该应用设置 NPU 硬件限速'));
+		}
+
+		ui.showModal(
+			String(title || '') + ' — 各终端用量明细',
+			[
+				E('div', { 'class': 'zsqm-modal-body' }, bodyKids),
+				E('div', { 'class': 'zsqm-modal-foot button-row right' }, footerBtns)
+			],
+			'cbi-modal', 'zsqm-modal', 'zsqm-modal-wide'
+		);
 	},
 
 	openCategoryAppsModal: function(catId, catName, activeClient) {
@@ -1785,13 +2541,14 @@ return view.extend({
 						'type': 'button',
 						'class': 'cbi-button cbi-button-action zsqm-btn-sm',
 						'click': function() {
-							ui.hideModal();
 							self.openAppLimitModal({
 								app_id: it.app_id,
 								cat_id: cid,
 								name: it.name,
 								mac: isSingleMac ? activeClient.mac : 'any',
 								hostname: isSingleMac ? (activeClient.hostname || activeClient.ip) : ''
+							}, function() {
+								self.openCategoryAppsModal(catId, catName, activeClient);
 							});
 						}
 					}, lim ? '调整限速' : '应用限速'),
@@ -1799,12 +2556,14 @@ return view.extend({
 						'type': 'button',
 						'class': 'cbi-button zsqm-btn-sm',
 						'click': function() {
-							ui.hideModal();
 							self.openMacPolicyModal(
 								isSingleMac ? activeClient.mac : '',
 								isSingleMac ? (activeClient.hostname || activeClient.ip) : '',
 								null,
-								{ app_id: it.app_id, app_name: it.name, cat_id: cid }
+								{ app_id: it.app_id, app_name: it.name, cat_id: cid },
+								function() {
+									self.openCategoryAppsModal(catId, catName, activeClient);
+								}
 							);
 						}
 					}, '加入时段/配额管控')
@@ -1817,7 +2576,7 @@ return view.extend({
 			])
 		];
 
-		ui.showModal([cname + ' — 分类下各应用使用时长与流量明细'], [
+		ui.showModal(cname + ' — 分类下各应用使用时长与流量明细', [
 			E('div', { 'class': 'zsqm-modal-body' }, [
 				E('div', { 'class': 'zsqm-subpanel', 'style': 'display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;' }, [
 					E('div', { 'class': 'zsqm-text-sec', 'style': 'font-size:12.5px;' }, [
@@ -1830,24 +2589,27 @@ return view.extend({
 						E('button', {
 							'type': 'button', 'class': 'cbi-button cbi-button-action zsqm-btn-sm',
 							'click': function() {
-								ui.hideModal();
 								self.openAppLimitModal({
 									cat_id: cid,
 									name: cname,
 									mac: isSingleMac ? activeClient.mac : 'any',
 									hostname: isSingleMac ? (activeClient.hostname || activeClient.ip) : ''
+								}, function() {
+									self.openCategoryAppsModal(catId, catName, activeClient);
 								});
 							}
 						}, '整类硬件限速'),
 						E('button', {
 							'type': 'button', 'class': 'cbi-button cbi-button-apply zsqm-btn-sm',
 							'click': function() {
-								ui.hideModal();
 								self.openMacPolicyModal(
 									isSingleMac ? activeClient.mac : '',
 									isSingleMac ? (activeClient.hostname || activeClient.ip) : '',
 									null,
-									{ cat_id: cid }
+									{ cat_id: cid },
+									function() {
+										self.openCategoryAppsModal(catId, catName, activeClient);
+									}
 								);
 							}
 						}, '整类时段/配额管控')
@@ -1866,13 +2628,13 @@ return view.extend({
 					])
 				])
 			]),
-			E('div', { 'class': 'zsqm-modal-foot right' }, [
-				E('button', { 'class': 'cbi-button', 'click': ui.hideModal }, '关闭')
+			E('div', { 'class': 'zsqm-modal-foot button-row right' }, [
+				E('button', { 'type': 'button', 'class': 'btn cbi-button', 'click': ui.hideModal }, '关闭')
 			])
-		], 'zsqm-modal', 'zsqm-modal-wide');
+		], 'cbi-modal', 'zsqm-modal', 'zsqm-modal-wide');
 	},
 
-	openMacPolicyModal: function(prefillMac, prefillName, existingSid, prefillL7) {
+	openMacPolicyModal: function(prefillMac, prefillName, existingSid, prefillL7, onCancel) {
 		var self = this;
 		prefillL7 = prefillL7 || {};
 		var ms = self.lastMacSnap || { clients: [] };
@@ -2111,8 +2873,11 @@ return view.extend({
 			return E('label', { 'style': 'display:inline-flex;align-items:center;gap:4px;font-size:12.5px;' }, [cb, w.label]);
 		}));
 
+		var polErrEl = E('div', { 'class': 'alert-message warning', 'style': 'display:none;' });
+
 		ui.showModal(existingSid ? '编辑企业级 L7 精准管控策略' : '新增企业级 L7 精准时段 / 配额管控策略', [
 			E('div', { 'class': 'zsqm-modal-body' }, [
+				polErrEl,
 				E('label', { 'class': 'zsqm-field' }, [E('span', {}, '从行为画像快捷选择终端：'), devPick]),
 				E('div', { 'class': 'zsqm-form-grid-2' }, [
 					E('label', { 'class': 'zsqm-field' }, [E('span', {}, '终端备注名称：'), nameIn]),
@@ -2161,16 +2926,27 @@ return view.extend({
 					])
 				])
 			]),
-			E('div', { 'class': 'zsqm-modal-foot right' }, [
-				E('button', { 'class': 'cbi-button', 'click': ui.hideModal }, _('Cancel')),
+			E('div', { 'class': 'zsqm-modal-foot button-row right' }, [
 				E('button', {
-					'class': 'cbi-button cbi-button-save',
+					'type': 'button',
+					'class': 'btn cbi-button',
+					'click': function() {
+						if (typeof onCancel === 'function')
+							onCancel();
+						else
+							ui.hideModal();
+					}
+				}, _('Cancel')),
+				E('button', {
+					'type': 'button',
+					'class': 'btn cbi-button cbi-button-save',
 					'click': function() {
 						var mac = String(macIn.value || '').trim().toLowerCase();
 						if (!/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/.test(mac) ||
 						    mac === '00:00:00:00:00:00' ||
 						    (parseInt(mac.slice(0, 2), 16) & 1) !== 0) {
-							ui.addNotification(null, E('p', {}, '请输入合法的单播终端 MAC 地址（格式如 aa:bb:cc:dd:ee:ff）。'), 'warning');
+							polErrEl.textContent = '请输入合法的单播终端 MAC 地址（格式如 aa:bb:cc:dd:ee:ff）。';
+							polErrEl.style.display = '';
 							return;
 						}
 						var picked = [];
@@ -2178,9 +2954,11 @@ return view.extend({
 							if (dayChecks[w.val].checked) picked.push(w.val);
 						});
 						if (!picked.length) {
-							ui.addNotification(null, E('p', {}, '请至少勾选一天生效星期。'), 'warning');
+							polErrEl.textContent = '请至少勾选一天生效星期。';
+							polErrEl.style.display = '';
 							return;
 						}
+						polErrEl.style.display = 'none';
 						var pickedCats = [];
 						Object.keys(catChecks).forEach(function(cid) {
 							if (catChecks[cid].checked) pickedCats.push(cid);
@@ -2238,7 +3016,7 @@ return view.extend({
 					}
 				}, '保存并立即生效')
 			])
-		], 'zsqm-modal', 'zsqm-modal-wide');
+		], 'cbi-modal', 'zsqm-modal', 'zsqm-modal-wide');
 	},
 
 	renderSchedulePanel: function() {
@@ -2392,14 +3170,17 @@ return view.extend({
 					]),
 					E('div', { 'class': 'zsqm-btn-row' }, [
 						E('button', {
+							'type': 'button',
 							'class': 'cbi-button cbi-button-add',
 							'click': function() { self.openMacPolicyModal('', ''); }
 						}, '+ 新增精准管控策略'),
 						E('button', {
+							'type': 'button',
 							'class': 'cbi-button cbi-button-action',
 							'click': function() { self.openAppLimitModal({}); }
 						}, '+ 新增应用硬件限速'),
 						E('button', {
+							'type': 'button',
 							'class': 'cbi-button cbi-button-apply',
 							'click': function() {
 								return self.runCtlAndRefresh(['sync-mac-policy', '--force'], '已立即校准全部客户端 L7 时段、配额与防逃逸策略。');
@@ -2515,12 +3296,36 @@ return view.extend({
 										E('button', {
 											'type': 'button', 'class': 'cbi-button cbi-button-remove zsqm-btn-sm',
 											'click': function() {
-												uci.remove('sqm-npu', sid);
-												self.commitSqmUci().then(function() {
-													return self.runCtlAndRefresh(['apply'], '已删除该管控策略。');
-												}).catch(function(err) {
-													ui.addNotification(null, E('p', {}, ['删除管控策略失败：' + (err && err.message ? err.message : String(err))]), 'danger');
-												});
+												var delErrEl = E('div', { 'class': 'alert-message danger', 'style': 'display:none;' });
+												var cBtn = E('button', { 'type': 'button', 'class': 'btn cbi-button cbi-button-neutral', 'click': ui.hideModal }, _('Cancel'));
+												var dBtn = E('button', {
+													'type': 'button',
+													'class': 'btn cbi-button cbi-button-remove',
+													'click': function() {
+														delErrEl.style.display = 'none';
+														cBtn.disabled = true;
+														dBtn.disabled = true;
+														dBtn.classList.add('spinning');
+														uci.remove('sqm-npu', sid);
+														self.commitSqmUci().then(function() {
+															ui.hideModal();
+															return self.runCtlAndRefresh(['apply'], '已删除该管控策略。');
+														}).catch(function(err) {
+															cBtn.disabled = false;
+															dBtn.disabled = false;
+															dBtn.classList.remove('spinning');
+															delErrEl.textContent = '删除管控策略失败：' + (err && err.message ? err.message : String(err));
+															delErrEl.style.display = '';
+														});
+													}
+												}, '确认删除');
+												ui.showModal('确认删除管控策略', [
+													E('div', { 'class': 'zsqm-modal-body' }, [
+														delErrEl,
+														E('p', {}, '确认删除定时管控策略「' + (sec.name || sec.mac || sid) + '」？删除后将立即同步 NPU 集合规则。')
+													]),
+													E('div', { 'class': 'zsqm-modal-foot button-row right' }, [ cBtn, dBtn ])
+												], 'cbi-modal', 'zsqm-modal');
 											}
 										}, '删除')
 									])
@@ -2558,6 +3363,7 @@ return view.extend({
 						E('div', { 'class': 'zsqm-muted' }, '独立于时段策略，全天候对识别命中的应用或大类执行 NPU 硬件双桶限速，重启自动恢复。')
 					]),
 					appLimits.length ? E('button', {
+						'type': 'button',
 						'class': 'cbi-button cbi-button-remove zsqm-btn-sm',
 						'click': function() {
 							return self.runCtlAndRefresh(['app-limit', 'clear'], '已清空全部 L7 应用与分类硬件限速规则。');
@@ -2584,6 +3390,7 @@ return view.extend({
 							E('td', { 'class': 'zsqm-muted' }, (al.flows || 0) + ' 条 ZCAM/DDR 流'),
 							E('td', { 'style': 'text-align:right;white-space:nowrap;' }, [
 								E('button', {
+									'type': 'button',
 									'class': 'cbi-button zsqm-btn-sm', 'style': 'margin-right:6px;',
 									'click': function() {
 										self.openAppLimitModal({
@@ -2597,6 +3404,7 @@ return view.extend({
 									}
 								}, '编辑'),
 								E('button', {
+									'type': 'button',
 									'class': 'cbi-button cbi-button-remove zsqm-btn-sm',
 									'click': function() {
 										return self.runCtlAndRefresh(['app-limit', 'del', tgtArg, al.mac || 'any'], '已解除该应用硬件限速。');
@@ -2655,17 +3463,34 @@ return view.extend({
 		var self = this;
 		var st = self.lastStatus || {};
 		var cfg = st.config || {};
-		var dbPresent = !!cfg.oaf_db_present;
+		var dbInfo = describeOafDb(cfg);
+		var dbPresent = dbInfo.present;
+		var uciEnabled = uci.get('sqm-npu', 'wan', 'enabled') === '1';
+		var uciBalanced = String(uci.get('sqm-npu', 'wan', 'profile') || cfg.profile || 'smart') === 'balanced';
+
+		var clearLegacyOafKeys = function() {
+			var dirty = false;
+			if (uci.get('sqm-npu', 'wan', 'oaf_mode') != null) {
+				uci.unset('sqm-npu', 'wan', 'oaf_mode');
+				dirty = true;
+			}
+			if (uci.get('sqm-npu', 'wan', 'enable_oaf_sigs') != null) {
+				uci.unset('sqm-npu', 'wan', 'enable_oaf_sigs');
+				dirty = true;
+			}
+			return dirty;
+		};
 
 		var ta = E('textarea', {
 			'class': 'zsqm-textarea',
 			'spellcheck': 'false',
-			'placeholder': '# 零内置规则架构：仅当启动流控且至少加载 1 条 OAF 规则时划分队列\n# 应用 ID 1–49999 全段开放自定义：\n#class 游戏对战 @game\n101 自建联机服:[udp;;8211;;;] @game\ndomain bilivideo.com q2 影音流媒·哔哩高速专线'
+			'placeholder': '# 零内置规则架构：仅当启动流控、处于智能优先模式且至少加载 1 条 OAF 规则时划分队列\n# 应用 ID 1–49999 全段开放自定义：\n#class 游戏对战 @game\n101 自建联机服:[udp;;8211;;;] @game\ndomain bilivideo.com q2 影音流媒·哔哩高速专线'
 		});
 		ta.value = customTextRef.value || '';
 
 		ta.addEventListener('input', function() {
 			customTextRef.value = ta.value;
+			customTextRef.dirty = true;
 		});
 
 		var fileInput = E('input', {
@@ -2685,8 +3510,8 @@ return view.extend({
 				else
 					ta.value = content;
 				customTextRef.value = ta.value;
-				ui.addNotification(null, E('p', {},
-					['已从文件「' + file.name + '」载入规则（' + (importMode === 'append' ? '追加合并' : '覆盖替换') + '），请点击「保存并热重载规则」立即生效。']), 'info');
+				ui.addTimeLimitedNotification(null, E('p', {},
+					['已从文件「' + file.name + '」载入规则（' + (importMode === 'append' ? '追加合并' : '覆盖替换') + '），请点击「保存并热重载规则」立即生效。']), 3500, 'notice');
 				fileInput.value = '';
 			};
 			reader.readAsText(file, 'UTF-8');
@@ -2697,51 +3522,112 @@ return view.extend({
 			customTextRef.value = ta.value;
 		};
 
+		var dbUploadToast = !uciEnabled
+			? 'oaf.db 已通过 ZOAF 校验并安装至 /etc/sqm-npu/oaf.db（当前 SQM 未启用，请在「流控总览 → 基础设置」开启 SQM 并保存应用以激活队列划分）。'
+			: (uciBalanced
+				? 'oaf.db 已通过 ZOAF 校验并安装至 /etc/sqm-npu/oaf.db（当前为均衡直通模式，切回「智能队列优先」即可激活 Q0–Q7 划分）。'
+				: 'oaf.db 已通过 ZOAF 校验并原子安装，硬件规则与 Q0–Q7 队列划分已热同步。');
+
+		var cfgReloadToast = !uciEnabled
+			? '已保存 custom_oaf.cfg（当前 SQM 未启用，请在「流控总览 → 基础设置」开启 SQM 并保存应用以激活队列划分）。'
+			: (uciBalanced
+				? '已保存 custom_oaf.cfg（当前为均衡直通模式，切回「智能队列优先」即可激活 Q0–Q7 划分）。'
+				: '已保存 custom_oaf.cfg 并同步硬件队列划分与规则表。');
+
 		return E('div', { 'class': 'zsqm-card' }, [
 			fileInput,
-			E('div', { 'class': 'zsqm-sec-hd', 'style': 'margin-bottom:10px;' }, [
-				E('div', {}, [
-					E('div', { 'class': 'zsqm-sec-title' }, '外部编译规则库 (/etc/sqm-npu/oaf.db) 与自定义文本规则 (/etc/sqm-npu/custom_oaf.cfg)'),
-					E('div', { 'class': 'zsqm-muted' },
-						'零内置规则模式：固件不再内置任何默认应用/端口/协议特征。必须同时启用流控且加载至少 1 条 OAF 规则才激活 Q0–Q7 队列划分；当前已载入 ' +
-						(cfg.domain_rules || 0) + ' 条域名 + ' + (cfg.sig_rules || 0) + ' 条七层特征（外部 oaf.db：' + (dbPresent ? '已安装' : '未安装') + '）。')
+			E('div', { 'class': 'zsqm-db-card' }, [
+				E('div', { 'class': 'zsqm-db-card-main' }, [
+					E('div', { 'class': 'zsqm-db-icon-box ' + dbInfo.boxCls }, [
+						dbIconSvg(20)
+					]),
+					E('div', { 'style': 'min-width:0;' }, [
+						E('div', { 'style': 'display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:3px;' }, [
+							E('span', { 'style': 'font-size:13.5px;font-weight:700;' }, '外部编译规则库 (oaf.db)'),
+							E('span', { 'class': 'zsqm-tag ' + dbInfo.tagCls }, dbInfo.tagText),
+							E('code', { 'style': 'font-size:11.5px;opacity:0.8;' }, OAF_DB_PATH)
+						]),
+						E('div', { 'class': 'zsqm-muted' }, dbInfo.detailText)
+					])
 				]),
 				E('div', { 'class': 'zsqm-btn-row' }, [
 					E('button', {
-						'class': 'cbi-button',
+						'type': 'button',
+						'class': 'cbi-button cbi-button-action zsqm-btn-icon',
 						'click': function(ev) {
-							return ui.uploadFile(OAF_DB_PATH, ev.target).then(function() {
-								if (uci.get('sqm-npu', 'wan', 'enable_oaf_db') === '0') {
+							return ui.uploadFile(OAF_DB_STAGE_PATH, ev.target).then(function() {
+								var needCommit = clearLegacyOafKeys();
+								var curDb = uci.get('sqm-npu', 'wan', 'enable_oaf_db');
+								if (curDb !== '1') {
 									self.syncFormMapField('enable_oaf_db', '1', true);
-									return self.commitSqmUci();
+									needCommit = true;
 								}
+								return needCommit ? self.commitSqmUci() : null;
 							}).then(function() {
-								return self.runCtlAndRefresh(['oaf-reload'], '已上传外部 oaf.db 并完成硬件与队列状态热同步。');
+								return self.runCtlAndRefresh(['oaf-install', OAF_DB_STAGE_PATH], dbUploadToast);
 							}).catch(function(err) {
-								if (err && String(err) !== 'null')
+								if (!isUploadCancelled(err))
 									ui.addNotification(null, E('p', {}, ['上传 oaf.db 失败：' + (err.message || String(err))]), 'danger');
 							});
 						}
-					}, '上传 oaf.db'),
+					}, [dbIconSvg(13), E('span', {}, dbPresent ? '替换 oaf.db' : '上传 oaf.db')]),
 					dbPresent ? E('button', {
+						'type': 'button',
 						'class': 'cbi-button cbi-button-remove',
 						'click': function() {
-							return fs.remove(OAF_DB_PATH).then(function() {
-								return self.runCtlAndRefresh(['oaf-reload'], '已移除外部 oaf.db 并重新计算队列划分状态。');
-							}).catch(function(err) {
-								ui.addNotification(null, E('p', {}, ['移除 oaf.db 失败：' + (err && err.message ? err.message : String(err))]), 'danger');
-							});
+							var rmErrEl = E('div', { 'class': 'alert-message danger', 'style': 'display:none;' });
+							var cBtn = E('button', { 'type': 'button', 'class': 'btn cbi-button cbi-button-neutral', 'click': ui.hideModal }, _('Cancel'));
+							var rBtn = E('button', {
+								'type': 'button',
+								'class': 'btn cbi-button cbi-button-remove',
+								'click': function() {
+									rmErrEl.style.display = 'none';
+									cBtn.disabled = true;
+									rBtn.disabled = true;
+									rBtn.classList.add('spinning');
+									fs.remove(OAF_DB_PATH).then(function() {
+										ui.hideModal();
+										return self.runCtlAndRefresh(['oaf-reload'], '已移除外部 oaf.db 并重新计算队列划分状态。');
+									}).catch(function(err) {
+										cBtn.disabled = false;
+										rBtn.disabled = false;
+										rBtn.classList.remove('spinning');
+										rmErrEl.textContent = '移除 oaf.db 失败：' + (err && err.message ? err.message : String(err));
+										rmErrEl.style.display = '';
+									});
+								}
+							}, '确认移除');
+							ui.showModal('确认移除外部特征库 (oaf.db)', [
+								E('div', { 'class': 'zsqm-modal-body' }, [
+									rmErrEl,
+									E('p', {}, '确认移除外部应用特征库 ' + OAF_DB_PATH + ' 并重新加载 NPU 七层规则？')
+								]),
+								E('div', { 'class': 'zsqm-modal-foot button-row right' }, [ cBtn, rBtn ])
+							], 'cbi-modal', 'zsqm-modal');
 						}
-					}, '移除 oaf.db') : '',
+					}, '移除 oaf.db') : ''
+				])
+			]),
+			E('div', { 'class': 'zsqm-sec-hd', 'style': 'margin-bottom:10px;' }, [
+				E('div', {}, [
+					E('div', { 'class': 'zsqm-sec-title' }, '自定义文本规则 (/etc/sqm-npu/custom_oaf.cfg)'),
+					E('div', { 'class': 'zsqm-muted' },
+						'零内置规则模式：固件不再内置任何默认应用/端口/协议特征。当前已载入内核 ' +
+						(cfg.domain_rules || 0) + ' 条域名 + ' + (cfg.sig_rules || 0) + ' 条七层特征（custom_oaf.cfg 优先级高于 oaf.db）。')
+				]),
+				E('div', { 'class': 'zsqm-btn-row' }, [
 					E('button', {
+						'type': 'button',
 						'class': 'cbi-button',
 						'click': function() { importMode = 'replace'; fileInput.click(); }
 					}, '导入 .cfg 覆盖'),
 					E('button', {
+						'type': 'button',
 						'class': 'cbi-button',
 						'click': function() { importMode = 'append'; fileInput.click(); }
 					}, '导入 .cfg 追加'),
 					E('button', {
+						'type': 'button',
 						'class': 'cbi-button',
 						'click': function() {
 							var blob = new Blob([ta.value || ''], { type: 'text/plain;charset=utf-8' });
@@ -2754,17 +3640,20 @@ return view.extend({
 						}
 					}, '导出备份 .cfg'),
 					E('button', {
+						'type': 'button',
 						'class': 'cbi-button cbi-button-save',
 						'click': function() {
 							var body = (ta.value || '').replace(/\r\n/g, '\n');
 							if (body && !body.endsWith('\n')) body += '\n';
 							return fs.write(CUSTOM_OAF_PATH, body).then(function() {
+								var needCommit = clearLegacyOafKeys();
 								if (uci.get('sqm-npu', 'wan', 'enable_custom_oaf') !== '1') {
 									self.syncFormMapField('enable_custom_oaf', '1', true);
-									return self.commitSqmUci();
+									needCommit = true;
 								}
+								return needCommit ? self.commitSqmUci() : null;
 							}).then(function() {
-								return self.runCtlAndRefresh(['oaf-reload'], '已保存 custom_oaf.cfg 并同步硬件队列划分与规则表。');
+								return self.runCtlAndRefresh(['oaf-reload'], cfgReloadToast);
 							}).catch(function(err) {
 								ui.addNotification(null, E('p', {}, ['保存或热重载规则失败：' + (err && err.message ? err.message : String(err))]), 'danger');
 							});
@@ -2775,14 +3664,17 @@ return view.extend({
 			E('div', { 'class': 'zsqm-btn-row', 'style': 'margin-bottom:8px;' }, [
 				E('span', { 'class': 'zsqm-muted' }, '快捷插入中文规则模板（ID 1–49999 全段可用）：'),
 				E('button', {
+					'type': 'button',
 					'class': 'cbi-button zsqm-btn-sm',
 					'click': function() { insertSnippet('#class 游戏对战 @game\n101 私服联机对战:[udp;;27015-27030;;;] @game'); }
 				}, '+ 游戏对战模板'),
 				E('button', {
+					'type': 'button',
 					'class': 'cbi-button zsqm-btn-sm',
 					'click': function() { insertSnippet('#class 影音流媒 @q3\ndomain emby.local q3 影音流媒·家庭影院专线'); }
 				}, '+ 影音覆盖模板'),
 				E('button', {
+					'type': 'button',
 					'class': 'cbi-button zsqm-btn-sm',
 					'click': function() { insertSnippet('#class P2P雷区 @bt\n102 私有PCDN节点:[tcp_udp;;58000-58500;;;] @bt'); }
 				}, '+ P2P 压制模板')
@@ -2827,10 +3719,11 @@ return view.extend({
 				]),
 				E('div', {}, [E('span', { 'class': 'zsqm-muted' }, '常用限速档位：'), flowPresetRow])
 			]),
-			E('div', { 'class': 'zsqm-modal-foot right' }, [
-				E('button', { 'class': 'cbi-button', 'click': ui.hideModal }, _('Cancel')),
+			E('div', { 'class': 'zsqm-modal-foot button-row right' }, [
+				E('button', { 'type': 'button', 'class': 'btn cbi-button', 'click': ui.hideModal }, _('Cancel')),
 				E('button', {
-					'class': 'cbi-button cbi-button-apply',
+					'type': 'button',
+					'class': 'btn cbi-button cbi-button-apply',
 					'click': function() {
 						var up = Math.max(0, parseInt(upIn.value, 10) || 0);
 						var dn = Math.max(0, parseInt(downIn.value, 10) || 0);
@@ -2847,7 +3740,7 @@ return view.extend({
 					}
 				}, _('Apply Hardware Limit'))
 			])
-		], 'zsqm-modal');
+		], 'cbi-modal', 'zsqm-modal');
 	},
 
 	openHostLimitModal: function(prefillTarget, prefillUp, prefillDown) {
@@ -2881,8 +3774,11 @@ return view.extend({
 			}, p[0]);
 		}));
 
+		var hostLimErrEl = E('div', { 'class': 'alert-message warning', 'style': 'display:none;' });
+
 		ui.showModal('整机硬件 MAC 令牌桶限速 (0x414/0x814)', [
 			E('div', { 'class': 'zsqm-modal-body' }, [
+				hostLimErrEl,
 				E('label', { 'class': 'zsqm-field' }, [E('span', {}, '快捷选择在线设备：'), devPick]),
 				E('label', { 'class': 'zsqm-field' }, [E('span', {}, '目标终端 MAC 或内网 IP：'), targetIn]),
 				E('div', { 'class': 'zsqm-form-grid-2' }, [
@@ -2891,16 +3787,19 @@ return view.extend({
 				]),
 				E('div', {}, [E('span', { 'class': 'zsqm-muted' }, '常用带宽档位：'), hostPresetRow])
 			]),
-			E('div', { 'class': 'zsqm-modal-foot right' }, [
-				E('button', { 'class': 'cbi-button', 'click': ui.hideModal }, _('Cancel')),
+			E('div', { 'class': 'zsqm-modal-foot button-row right' }, [
+				E('button', { 'type': 'button', 'class': 'btn cbi-button', 'click': ui.hideModal }, _('Cancel')),
 				E('button', {
-					'class': 'cbi-button cbi-button-apply',
+					'type': 'button',
+					'class': 'btn cbi-button cbi-button-apply',
 					'click': function() {
 						var tgt = String(targetIn.value || '').trim();
 						if (!tgt) {
-							ui.addNotification(null, E('p', {}, '请输入有效的终端 MAC 或内网 IP 地址。'), 'warning');
+							hostLimErrEl.textContent = '请输入有效的终端 MAC 或内网 IP 地址。';
+							hostLimErrEl.style.display = '';
 							return;
 						}
+						hostLimErrEl.style.display = 'none';
 						var up = Math.max(0, parseInt(upIn.value, 10) || 0);
 						var dn = Math.max(0, parseInt(downIn.value, 10) || 0);
 						ui.hideModal();
@@ -2908,7 +3807,7 @@ return view.extend({
 					}
 				}, '保存限速')
 			])
-		], 'zsqm-modal');
+		], 'cbi-modal', 'zsqm-modal');
 	},
 
 	buildCapsSummaryTable: function(cd) {
@@ -2939,11 +3838,13 @@ return view.extend({
 				E('td', { 'class': 'zsqm-muted' }, hl.programmed ? '硬件生效中 (持久化)' : '待同步'),
 				E('td', { 'style': 'text-align:right;white-space:nowrap;' }, [
 					E('button', {
+						'type': 'button',
 						'class': 'cbi-button zsqm-btn-sm',
 						'style': 'margin-right:4px;',
 						'click': function() { self.openHostLimitModal(targetKey, hl.up_kbps || 0, hl.down_kbps || 0); }
 					}, '编辑'),
 					E('button', {
+						'type': 'button',
 						'class': 'cbi-button cbi-button-remove zsqm-btn-sm',
 						'click': function() {
 							return self.runCtlAndRefresh(['host-limit', 'del', targetKey], '已解除整机硬件 MAC 限速。');
@@ -2968,6 +3869,7 @@ return view.extend({
 				E('td', { 'class': 'zsqm-muted' }, '关联 ' + (fc.flows || 0) + ' 流' + (fc.ttl_s ? (' · 剩余 ' + fc.ttl_s + 's') : ' · 常驻生效')),
 				E('td', { 'style': 'text-align:right;white-space:nowrap;' }, [
 					E('button', {
+						'type': 'button',
 						'class': 'cbi-button cbi-button-remove zsqm-btn-sm',
 						'click': function() {
 							if (isL7) {
@@ -3065,10 +3967,12 @@ return view.extend({
 						]),
 						E('td', { 'style': 'text-align:right;white-space:nowrap;' }, [
 							E('button', {
+								'type': 'button',
 								'class': 'cbi-button zsqm-btn-sm',
 								'click': function() { self.openFlowLimitModal(c); }
 							}, _('Limit')),
 							c.cap_id ? E('button', {
+								'type': 'button',
 								'class': 'cbi-button cbi-button-remove zsqm-btn-sm',
 								'style': 'margin-left:4px;',
 								'click': function() {
@@ -3114,21 +4018,25 @@ return view.extend({
 				E('div', { 'class': 'zsqm-btn-row' }, [
 					filterIn,
 					E('button', {
+						'type': 'button',
 						'class': 'cbi-button cbi-button-add',
 						'click': function() { self.openHostLimitModal('', 0, 50000); }
 					}, '新增整机限速'),
 					E('button', {
+						'type': 'button',
 						'class': 'cbi-button',
 						'click': function() {
-							return self.runCtlAndRefresh(['unlearn', 'all'], _('Cleared all learned P2P states.'));
+							return self.runCtlAndRefresh(['unlearn', 'all'], '已清空 OAF 端点分类缓存，后续连接将重新匹配规则。');
 						}
-					}, _('Unlearn All')),
+					}, '清空 OAF 缓存'),
 					hasCaps ? E('button', {
+						'type': 'button',
 						'class': 'cbi-button cbi-button-reset',
 						'click': function() {
-							return fs.exec('/usr/sbin/sqm-npu-ctl', ['flow-limit', 'clear']).then(function() {
-								return fs.exec('/usr/sbin/sqm-npu-ctl', ['app-limit', 'clear']);
-							}).then(function() {
+							return Promise.all([
+								fs.exec('/usr/sbin/sqm-npu-ctl', ['flow-limit', 'clear']),
+								fs.exec('/usr/sbin/sqm-npu-ctl', ['app-limit', 'clear'])
+							]).then(function() {
 								return self.runCtlAndRefresh(['host-limit', 'clear'], _('Cleared all per-flow, group, and MAC hardware rate limits.'));
 							});
 						}
@@ -3178,7 +4086,7 @@ return view.extend({
 		return fs.exec('/usr/sbin/sqm-npu-ctl', args).then(function(res) {
 			if (res && res.code !== 0)
 				throw new Error((res.stderr || res.stdout || '').trim() || ('exit ' + res.code));
-			if (okMsg) ui.addNotification(null, E('p', {}, [okMsg]), 'info');
+			if (okMsg) ui.addTimeLimitedNotification(null, E('p', {}, [okMsg]), 3000, 'notice');
 			return self.fetchPanelData();
 		}).catch(function(err) {
 			ui.addNotification(null, E('p', {}, ['执行操作失败：' + (err && err.message ? err.message : String(err))]), 'danger');
@@ -3199,11 +4107,17 @@ return view.extend({
 		return ['mac-snap'];
 	},
 
-	fetchPanelData: function() {
+	fetchPanelData: function(fromPoll) {
 		var self = this;
 		var seq = ++self.panelReqSeq;
 		var reqPanel = self.activePanel;
-		var wantMac = (reqPanel === 'overview' || reqPanel === 'behavior' || reqPanel === 'schedule');
+		var wantMac = (reqPanel === 'behavior');
+		if (reqPanel === 'overview') {
+			self.overviewPollTick++;
+			wantMac = (!fromPoll || !self.lastMacSnap || (self.overviewPollTick % 2) === 0);
+		} else if (reqPanel === 'schedule') {
+			wantMac = (!fromPoll || !self.lastMacSnap);
+		}
 		var wantFlows = (reqPanel === 'flows');
 		var tasks = [self.execJson(['status'], {})];
 		if (wantMac)
@@ -3238,7 +4152,11 @@ return view.extend({
 	},
 
 	refreshActiveView: function(fromPoll) {
+		var self = this;
 		if (!this.dashRoot || !this.customTextRef) return;
+		loadIconPack(this.lastStatus && this.lastStatus.config, function() {
+			self.refreshActiveView(true);
+		});
 
 		/* Self-heal stale hover flag if the previous .zsqm-dev-list lost hover or was detached */
 		var existList = this.dashRoot.querySelector ? this.dashRoot.querySelector('.zsqm-dev-list') : null;
@@ -3310,8 +4228,11 @@ return view.extend({
 		var self = this;
 		self.lastStatus = data[1] || {};
 		self.lastMacSnap = data[2] || { clients: [], rules: [] };
-		self.customTextRef = { value: data[3] || '' };
-		self.netAliasMap = self.buildNetAliasMap(data[4]);
+		self.customTextRef = { value: '', dirty: false };
+		self.netAliasMap = {};
+		L.resolveDefault(network.getNetworks(), []).then(function(nets) {
+			self.netAliasMap = self.buildNetAliasMap(nets);
+		});
 
 		var styleEl = E('style', {}, STYLESHEET);
 		self.dashRoot = E('div', { 'class': 'zsqm-wrap' });
@@ -3319,6 +4240,7 @@ return view.extend({
 
 		poll.add(function() {
 			if (self.pollPaused) return Promise.resolve();
+			if (typeof document !== 'undefined' && document.hidden) return Promise.resolve();
 			/* Never clobber textarea editing on Rules tab, historical date views, or active inputs inside dashboard */
 			if (self.activePanel === 'rules') return Promise.resolve();
 			if (self.activePanel === 'behavior' && self.histRangeMode !== 'today') return Promise.resolve();
@@ -3327,7 +4249,7 @@ return view.extend({
 			    self.dashRoot.contains(ae) &&
 			    (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT'))
 				return Promise.resolve();
-			return self.fetchPanelData();
+			return self.fetchPanelData(true);
 		}, 3);
 
 		var m = new form.Map('sqm-npu', '', '');
@@ -3377,6 +4299,20 @@ return view.extend({
 		o.datatype = 'range(0,2500000)';
 		o.default = '0';
 
+		o = s.taboption('basic', form.ListValue, 'profile', _('Traffic priority mode'),
+			'智能优先模式在加载外部 OAF 规则（>0 条）后自动激活 Q0–Q7 队列划分；均衡直通模式保留规则库不动，强制回退为八队列 4096 B 均匀直通。');
+		o.value('smart',    '智能队列优先（推荐：加载 OAF 规则后自动划分 Q0–Q7）');
+		o.value('balanced', '均衡直通模式（保留规则库，强制八队列 4096 B 均匀直通）');
+		o.default = 'smart';
+
+		o = s.taboption('basic', form.ListValue, 'ds_bt_mode', _('Downstream BT suppression mode'),
+			'纯 OAF 规则驱动（零内置启发式）：仅在队列划分生效时针对 OAF 匹配为 @bt/Q7 与 @bulk/Q6 的下行流量生效；硬件限速模式需填写上方「下载限速 > 0」。');
+		o.value('auto',     '三阶智能硬件限速（推荐：闲时 BT 满速，高优活跃时自动压制 Q7/Q6）');
+		o.value('police',   '恒定硬件令牌桶限速（始终按比例限制下行 Q7 BT / Q6 Bulk 共享上限）');
+		o.value('software', '仅下行 BT 回退软件队列（上行硬件直通，下行由软件队列控速）');
+		o.value('off',      '关闭下行共享压制（仅靠硬件 Q0–Q7 DWRR 权重调度）');
+		o.default = 'auto';
+
 		/* --- Tab 2: Autorate --- */
 		o = s.taboption('autorate', form.Flag, 'autorate', _('Enable Load-Aware NPU Autorate'),
 			'读取 32M SE-DDR 队列水位与 ICMP 延迟增量动态伸缩上下行硬件整形器；空闲时自动进入 5 秒零开销休眠。');
@@ -3420,8 +4356,37 @@ return view.extend({
 			'8 个空格分隔整数（范围 1–262143，仅在加载 OAF 规则划分队列后下发硬件；未划分时固定为 4096 均匀量子）。');
 		o.default = '245760 65536 65536 16384 16384 16384 4096 1536';
 
+		o = s.taboption('advanced', form.Value, 'ds_bt_percent', _('Downstream Q7 BT shared cap (%)'),
+			'下行 Q7 (@bt/@q7) 共享硬件令牌桶占总下行带宽的百分比（10–95%，需设置「下载限速 > 0」）。');
+		o.datatype = 'range(10,95)';
+		o.default = '65';
+		o.depends('ds_bt_mode', 'auto');
+		o.depends('ds_bt_mode', 'police');
+
+		o = s.taboption('advanced', form.Value, 'ds_bulk_percent', _('Downstream Q6 Bulk CDN shared cap (%)'),
+			'下行 Q6 (@bulk/@q6) 大包下载共享硬件令牌桶占总下行带宽的百分比（20–98%，三阶智能模式下仅在重度高优负载时触发）。');
+		o.datatype = 'range(20,98)';
+		o.default = '85';
+		o.depends('ds_bt_mode', 'auto');
+		o.depends('ds_bt_mode', 'police');
+
+		o = s.taboption('advanced', form.ListValue, 'trust_dscp', _('LAN DSCP trust policy'),
+			'默认关闭以保持严格零内置规则；开启后仅在队列划分生效且未命中 OAF 规则时参考内网终端 DSCP（EF/CS6→Q0、CS5/AF4→Q1、CS4/AF3→Q2、AF1→Q6、CS1/LE→Q7）。');
+		o.value('0', '关闭（默认：严格仅按 OAF 规则分类）');
+		o.value('1', '仅信任白名单设备 DSCP（需在下方添加白名单 IP/CIDR）');
+		o.value('2', '信任全部内网设备 DSCP（OAF 规则始终优先）');
+		o.default = '0';
+
+		o = s.taboption('advanced', form.Flag, 'wash_dscp_up', _('Hardware Egress DSCP Wash (WAN Upload → CS0)'),
+			'通过 NPU 硬件流表零开销将上行 WAN 出口 DSCP 清零为 CS0（自动跳过 ECN 流与白名单设备，均衡模式下亦可生效）。');
+		o.default = '0';
+
+		o = s.taboption('advanced', form.Flag, 'wash_dscp_down', _('Hardware Ingress DSCP Wash (WAN Download → CS0)'),
+			'通过 NPU 硬件流表零开销将下行入内网 DSCP 清零为 CS0（自动跳过 ECN 流与白名单设备，防止运营商脏 DSCP 干扰内网 Wi-Fi WMM）。');
+		o.default = '0';
+
 		o = s.taboption('advanced', form.Flag, 'enable_oaf_db', '启用外部编译规则库 (/etc/sqm-npu/oaf.db)',
-			'若已上传外部 ZOAF v2 编译规则库 (/etc/sqm-npu/oaf.db)，开启后自动加载。');
+			'若已上传外部 ZOAF v2/v3 编译规则库 (/etc/sqm-npu/oaf.db)，开启后自动加载（v3 可附带应用图标包）。');
 		o.default = '1';
 
 		o = s.taboption('advanced', form.Flag, 'enable_custom_oaf', '启用自定义文本规则 (/etc/sqm-npu/custom_oaf.cfg)',
@@ -3472,6 +4437,10 @@ return view.extend({
 		var self = this;
 		self.weightDraft = null;
 		return this.handleSave(ev).then(function() {
+			if (uci.get('sqm-npu', 'wan', 'oaf_mode') != null)
+				uci.unset('sqm-npu', 'wan', 'oaf_mode');
+			if (uci.get('sqm-npu', 'wan', 'enable_oaf_sigs') != null)
+				uci.unset('sqm-npu', 'wan', 'enable_oaf_sigs');
 			return self.commitSqmUci();
 		}).then(function() {
 			return fs.exec('/usr/sbin/sqm-npu-ctl', ['apply']);
@@ -3480,7 +4449,7 @@ return view.extend({
 				ui.addNotification(null, E('p', {},
 					['配置已保存，但应用硬件流控策略返回异常：' + ((res.stderr || res.stdout || '').trim() || ('code ' + res.code))]), 'warning');
 			} else {
-				ui.addNotification(null, E('p', {}, ['已保存并应用 NPU 硬件流控配置。']), 'info');
+				ui.addTimeLimitedNotification(null, E('p', {}, ['已保存并应用 NPU 硬件流控配置。']), 3000, 'notice');
 			}
 			return self.fetchPanelData();
 		}).catch(function(err) {
