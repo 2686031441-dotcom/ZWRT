@@ -48,7 +48,7 @@ on:
         type: boolean
         default: true
   push:
-    branches: [master]
+    branches: [next]
     paths:
       - '.github/workflows/build-sr1010-max.yml'
       - '.github/cloud-build/**'
@@ -67,21 +67,27 @@ defaults:
 jobs:
   validate:
     name: Validate cloud build controls
+    if: github.ref == 'refs/heads/next'
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          sparse-checkout: .github/cloud-build
+          sparse-checkout: |
+            .github/cloud-build
+            .github/workflows
           persist-credentials: false
       - name: Check scripts and selection/image validation
         run: |
           for script in .github/cloud-build/*.sh; do bash -n "$script"; done
-          node --test .github/cloud-build/test-build.mjs .github/cloud-build/test-image-integrity.mjs .github/cloud-build/test-release-policy.mjs
+          node --test .github/cloud-build/test-*.mjs
 
   sync:
     name: Sync upstream and freeze source revision
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[build-firmware]'))
+    if: >-
+      github.ref == 'refs/heads/next' &&
+      (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' ||
+      (github.event_name == 'push' && contains(github.event.head_commit.message, '[build-firmware]')))
     needs: validate
     runs-on: ubuntu-22.04
     timeout-minutes: 15
@@ -93,7 +99,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: master
+          ref: next
           fetch-depth: 0
       - name: Sync upstream next while retaining workflow controls
         id: source
@@ -140,6 +146,10 @@ jobs:
         run: bash .github/cloud-build/build.sh compile
       - name: Verify image integrity, device tree, partitions and package ABI
         run: bash .github/cloud-build/build.sh collect
+      - name: Prepare versioned artifacts and verify hashes (no Release writes)
+        run: |
+          node .github/cloud-build/build-config.mjs prepare-release
+          (cd firmware && sha256sum --check SHA256SUMS)
       - name: Save diagnostics even after failure
         if: always()
         run: bash .github/cloud-build/build.sh diagnostics
@@ -162,29 +172,3 @@ jobs:
           retention-days: 14
           compression-level: 6
 
-  publish:
-    name: Publish verified rolling firmware
-    needs: [build, sync]
-    runs-on: ubuntu-22.04
-    timeout-minutes: 20
-    permissions:
-      actions: read
-      contents: write
-    env:
-      SOURCE_SHA: ${{ needs.sync.outputs.source_sha }}
-      RELEASE_TARGET: ${{ needs.sync.outputs.repository_sha }}
-      GH_TOKEN: ${{ github.token }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.sha }}
-          sparse-checkout: .github/cloud-build
-          persist-credentials: false
-      - name: Download this run's verified firmware and records
-        env:
-          ARTIFACT_SUFFIX: ${{ github.run_number }}-${{ github.run_attempt }}
-        run: |
-          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "sr1010-max-official-$ARTIFACT_SUFFIX" --dir firmware
-          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "sr1010-max-build-record-$ARTIFACT_SUFFIX" --dir build-record
-      - name: Verify and overwrite the rolling release
-        run: bash .github/cloud-build/publish-release.sh
