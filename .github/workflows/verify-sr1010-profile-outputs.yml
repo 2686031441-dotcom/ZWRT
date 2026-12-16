@@ -1,0 +1,124 @@
+name: SR1010 Max isolated verification - frozen run 8 inputs
+on:
+  push:
+    branches: ['verify/sr1010-profile-outputs-20261216']
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  validate:
+    name: Validate cloud build controls
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            .github/cloud-build
+            .github/workflows
+          persist-credentials: false
+      - name: Check scripts and selection/image validation
+        run: |
+          for script in .github/cloud-build/*.sh; do bash -n "$script"; done
+          node --test .github/cloud-build/test-build.mjs .github/cloud-build/test-image-integrity.mjs .github/cloud-build/test-release-policy.mjs
+
+      - name: Confirm this branch cannot feed the one-off publisher
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          text = Path('.github/workflows/publish-first-sr1010-build.yml').read_text()
+          assert "workflows: ['Build SR1010 Max - Official']" in text
+          assert "github.event.workflow_run.id == 49770383159" in text
+          assert "github.event.workflow_run.head_branch == 'master'" in text
+          assert os.environ['GITHUB_WORKFLOW'] != 'Build SR1010 Max - Official'
+          assert os.environ['GITHUB_RUN_ID'] != '49770383159'
+          assert os.environ['GITHUB_REF'] == 'refs/heads/verify/sr1010-profile-outputs-20261216'
+          PY
+
+  build:
+    name: Build official SR1010 Max firmware
+    needs: validate
+    runs-on: ubuntu-22.04
+    timeout-minutes: 350
+    permissions:
+      contents: read
+    env:
+      SOURCE_SHA: 15f21c4a1342346522f4a75b22f34eea509386d6
+      RELEASE_TARGET: ca79a594de7e176d1a1b8bb2cf0d9cb24ab9e154
+      INPUTS_JSON: ${{ toJSON(inputs) }}
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: .github/cloud-build
+          persist-credentials: false
+      - name: Save selected options
+        id: plan
+        run: node .github/cloud-build/build-config.mjs plan
+      - name: Confirm the original board, plugins and compilation settings
+        run: |
+          node - <<'NODE'
+          const assert = require('node:assert/strict');
+          assert.deepEqual(require('./build-record/selection.json'), {
+            device: 'zte_zxslc-sr1010-max', packages: ['luci-app-fwupdate', 'luci-app-prism'],
+            initramfs: true, parallel_jobs: '4', download_cache: true, local_patches: false
+          });
+          NODE
+      - name: Reclaim runner disk and install build dependencies
+        run: bash .github/cloud-build/build.sh environment
+      - name: Check out untouched official source
+        run: bash .github/cloud-build/build.sh source
+      - name: Restore source downloads
+        if: steps.plan.outputs.download_cache == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/zwrt-source/dl
+          key: zwrt-dl-v1-${{ runner.os }}-15f21c4a1342346522f4a75b22f34eea509386d6
+          restore-keys: zwrt-dl-v1-${{ runner.os }}-
+          upload-chunk-size: 33554432
+      - name: Install pinned feeds and resolve selected packages
+        run: bash .github/cloud-build/build.sh configure
+      - name: Download and check sources
+        run: bash .github/cloud-build/build.sh download
+      - name: Compile firmware
+        run: bash .github/cloud-build/build.sh compile
+      - name: Verify image integrity, device tree, partitions and package ABI
+        run: bash .github/cloud-build/build.sh collect
+      - name: Verify stable updater alias locally and recheck every digest; no release
+        run: |
+          node .github/cloud-build/build-config.mjs prepare-release
+          (cd firmware && sha256sum --check SHA256SUMS)
+      - name: Save diagnostics even after failure
+        if: always()
+        run: |
+          bash .github/cloud-build/build.sh diagnostics
+          out="$RUNNER_TEMP/zwrt-source/bin/targets/zte/zx279133"
+          if [[ -d "$out" ]]; then
+            ls -l "$out" > build-record/target-files.txt
+            for f in "$out"/profiles.json "$out"/sha256sums "$out"/*.manifest; do
+              if [[ -f "$f" ]]; then cp "$f" build-record/; fi
+            done
+          fi
+      - name: Upload verified firmware
+        if: success()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sr1010-max-verified-isolated-${{ github.run_number }}-${{ github.run_attempt }}
+          path: firmware/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+      - name: Upload build record and logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sr1010-max-record-isolated-${{ github.run_number }}-${{ github.run_attempt }}
+          path: build-record/
+          if-no-files-found: warn
+          retention-days: 14
+          compression-level: 6
+
