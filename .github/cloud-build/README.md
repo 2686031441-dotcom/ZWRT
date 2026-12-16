@@ -14,12 +14,12 @@
 ## 每次执行
 
 1. 检查脚本语法、选包及镜像核验逻辑。
-2. 将 `fxfall/ZWRT` 最新 `next` 普通合并到本 Fork 的 `master`，保留云编译控制文件；冲突或并发推送失败即停止，不强制覆盖。
+2. 读取 `fxfall/ZWRT` 最新 `next`，把官方源码快照同步为本 Fork `master` 上的一个普通提交；保留 `.github/workflows` 与云编译控制目录。这样不需要 Actions 内置令牌不具备的上游工作流修改权限；并发推送失败即停止，不强制覆盖远端。
 3. 锁定本次拉取的 `next` 提交，在独立目录检出该官方提交及完整提交历史，确保固件版本号可比较；编译源码不叠加以前的本地运行补丁。
 4. 安装该提交锁定的 feeds，并逐一核对实际提交。
 5. 解析配置与依赖、下载源码、完整编译。所选包未生效时立即停止，不静默省略。
 6. 核对 SHA256、fwtool CRC、tar 完整性、SR1010 内核封装 CRC、FIT 数据哈希与 ARM64 标识、设备树机型/分区布局、SquashFS 超级块，以及软件包清单、内核版本和 ABI 一致性。
-7. 上传校验通过的固件到 Artifacts，并在本仓库 Releases 发布带 `next` 标识的每日构建。上传及 GitHub 资产 SHA256 核对完成后才公开 Release 并设为 Latest；失败时保留 Actions 错误日志及可用的构建记录。
+7. 上传校验通过的固件到 Artifacts，并在本仓库固定 Release `sr1010-max-next` 覆盖发布。新文件全部上传且 GitHub SHA256/大小核对通过后，清理上一版生成的附件并更新 Latest；失败时保留 Actions 错误日志及可用的构建记录。
 
 每次定时运行均重新构建，即使上游没有新增提交。`build-provenance.json` 记录上游分支/SHA、工作流 SHA、合并后的仓库 SHA、触发方式及选包。
 
@@ -27,7 +27,8 @@
 
 - **Releases**：sysupgrade、initramfs、`SHA256SUMS`、设备 `.manifest`、选包和核验摘要，以及完整 `sr1010-max-build-record.tar.gz`。另提供 `sr1010-max-next-r提交数-提交哈希.bin` 别名和 `update-manifest.json`，供官方 fwupdate 识别版本及校验摘要。
 - **Actions / Artifacts**：`sr1010-max-official-*` 固件和 `sr1010-max-build-record-*` 记录，保留 14 天。
-- Release 标签格式为 `sr1010-max-next-运行ID-尝试次数`，便于追溯和区分重试。`next` 是开发分支；本仓库 Latest 表示最近一次校验通过的每日构建，不代表已经通过实机验证。
+- Release 标签固定为 `sr1010-max-next`，常用 sysupgrade/校验文件名不变，成功出新包后覆盖。官方 fwupdate 所需的版本号别名只保留当前一版；版本、上游 SHA 与运行链接保存在发布说明和构建记录中。旧的每次运行单独命名 Release 会在新滚动发布完成后清理。
+- `next` 是开发分支；本仓库 Latest 表示最近一次校验通过的每日构建，不代表已经通过实机验证。跳过某一天的固件不影响直接检查/下载最新成功版本；03:00 是开始构建时间。
 - 选中固件更新插件时，仅通过固件默认配置层设置本仓库及每日检查，不修改官方插件源码。官方源仓库当前没有 Release 固件，故下载更新指向本构建仓库；源码更新仍来自官方 `next`。
 - 构建和发布不连接路由器；设备升级由用户另行触发。保留旧配置升级时，已有 `fwupdate` 仓库设置可能覆盖固件默认值，应在后台核对。
 

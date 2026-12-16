@@ -77,7 +77,7 @@ jobs:
       - name: Check scripts and selection/image validation
         run: |
           for script in .github/cloud-build/*.sh; do bash -n "$script"; done
-          node --test .github/cloud-build/test-build.mjs .github/cloud-build/test-image-integrity.mjs
+          node --test .github/cloud-build/test-build.mjs .github/cloud-build/test-image-integrity.mjs .github/cloud-build/test-release-policy.mjs
 
   sync:
     name: Sync upstream and freeze source revision
@@ -95,7 +95,7 @@ jobs:
         with:
           ref: master
           fetch-depth: 0
-      - name: Merge upstream next without discarding cloud controls
+      - name: Sync upstream next while retaining workflow controls
         id: source
         run: bash .github/cloud-build/sync-upstream.sh
 
