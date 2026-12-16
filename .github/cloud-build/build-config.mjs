@@ -11,6 +11,32 @@ export const FEATURES = {
   iptv: ['luci-app-zte-iptv'], fwupdate: ['luci-app-fwupdate'], lxc: ['luci-app-lxc'],
 };
 export const DEVICE = 'zte_zxslc-sr1010-max';
+// Resolve only this profile's exact official outputs. Do not glob the first
+// sysupgrade image: another board or a stale prefix can share the target folder.
+const prefixes = ['zwrt', 'immortalwrt'].map(dist => `${dist}-zte-zx279133-${DEVICE}`);
+export function resolveBuildOutputs(profiles, names, initramfs) {
+  const profile = profiles?.profiles?.[DEVICE];
+  check(profiles?.target === 'zte/zx279133' && Array.isArray(profile?.supported_devices) &&
+    profile.supported_devices.includes('zte,zx279133-sr1010-max'), 'Wrong target or device in profiles.json.');
+  const prefix = profile.image_prefix;
+  check(prefixes.includes(prefix) && Array.isArray(profile.images), 'Unexpected SR1010 Max image prefix or missing images.');
+  const select = (suffix, type, filesystem) => {
+    const expected = prefix + suffix;
+    const files = names.filter(name => prefixes.some(p => name === p + suffix));
+    check(files.length === 1 && files[0] === expected, 'Expected exactly one matching file: ' + expected);
+    if (type) {
+      const rows = profile.images.filter(row => row.name === expected ||
+        (row.type === type && row.filesystem === filesystem));
+      check(rows.length === 1 && rows[0].name === expected && rows[0].type === type &&
+        rows[0].filesystem === filesystem, 'Missing or ambiguous profile image: ' + expected);
+    }
+    return expected;
+  };
+  const imageName = select('-squashfs-sysupgrade.bin', 'sysupgrade', 'squashfs');
+  const selectedImages = [imageName];
+  if (initramfs) selectedImages.push(select('-initramfs.itb', 'kernel', 'initramfs'));
+  return { imageName, selectedImages, manifestName: select('.manifest') };
+}
 export function updateImageName(revision, sourceSha) {
   const match = /^r([0-9]+)(?:\+([0-9]+))?-([0-9a-f]{7,40})$/.exec(revision ?? '');
   check(match && Number.isSafeInteger(Number(match[1]) + Number(match[2] ?? 0)) &&
@@ -176,24 +202,26 @@ function main(phase) {
   }
   check(phase === 'verify-images', 'Unknown phase.');
   const target = path.join(source, 'bin/targets/zte/zx279133');
-  const names = fs.readdirSync(target);
-  const imageName = `immortalwrt-zte-zx279133-${DEVICE}-squashfs-sysupgrade.bin`;
+  const profiles = JSON.parse(fs.readFileSync(path.join(target, 'profiles.json'), 'utf8'));
+  const { imageName, manifestName, selectedImages } = resolveBuildOutputs(profiles, fs.readdirSync(target), plan.initramfs);
+  for (const file of [...selectedImages, manifestName]) {
+    const stat = fs.lstatSync(path.join(target, file));
+    check(stat.isFile() && stat.size > 0, 'Expected a non-empty regular file: ' + file);
+  }
   const image = path.join(target, imageName);
+  console.log('Checking SR1010 Max output:', imageName);
+  execFileSync(path.join(source, 'staging_dir/host/bin/fwtool'),
+    ['-i', path.join(record, 'image-metadata.json'), image], { stdio: 'inherit' });
   const metadata = JSON.parse(fs.readFileSync(path.join(record, 'image-metadata.json'), 'utf8'));
   verifyMetadata(metadata);
   const sizes = verifyPartitionSizes(readTarEntries(image));
   const integrity = inspectSysupgrade(image);
   check(isDeepStrictEqual(integrity.metadata, metadata), 'Embedded metadata differs from fwtool output.');
-  const manifestName = names.find(n => n.includes(DEVICE) && n.endsWith('.manifest'));
-  check(manifestName, 'Device package manifest is missing.');
   const manifest = fs.readFileSync(path.join(target, manifestName), 'utf8');
   requireManifest(manifest, [...REQUIRED, ...plan.packages]);
-  const profiles = JSON.parse(fs.readFileSync(path.join(target, 'profiles.json'), 'utf8'));
   const consistency = verifyBuildConsistency(profiles, manifest, fs.readFileSync(path.join(source, '.config'), 'utf8'), metadata, process.env.SOURCE_SHA);
   const initramfsChecks = [];
   const manifestHashes = fs.readFileSync(path.join(target, 'sha256sums'), 'utf8');
-  const selectedImages = names.filter(n => n === imageName || (plan.initramfs && n.includes(DEVICE) && /initramfs.*\.itb$/.test(n)));
-  check(!plan.initramfs || selectedImages.some(n => n !== imageName), 'Requested initramfs image is missing.');
   const hashes = selectedImages.map(name => {
     const hash = sha256(path.join(target, name));
     check(manifestHashes.split(/\r?\n/).some(line => line.slice(0, 64) === hash && line.slice(64).trim().replace(/^\*/, '') === name), `Build checksum mismatch: ${name}`);

@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { makePlan, seedConfig, verifyConfig, feedLocks, verifyMetadata, verifyPartitionSizes, readTarEntries, requireManifest, updateImageName, updateDefaults } from './build-config.mjs';
+import { resolveBuildOutputs, makePlan, seedConfig, verifyConfig, feedLocks, verifyMetadata, verifyPartitionSizes, readTarEntries, requireManifest, updateImageName, updateDefaults } from './build-config.mjs';
 
 test('Optional plugins stay unselected; explicit and extra selections are honored', () => {
   assert.deepEqual(makePlan({}).packages, []);
@@ -102,4 +102,26 @@ test('Read sysupgrade tar headers and reject a corrupted checksum', () => {
 test('Reject a package missing from the actual firmware manifest', () => {
   requireManifest('luci-app-prism - 1.0.0-r17\n', ['luci-app-prism']);
   assert.throws(() => requireManifest('base-files - 1\n', ['luci-app-prism']));
+});
+
+test('SR1010 Max outputs must be unique and match the official profile exactly', () => {
+  for (const dist of ['zwrt', 'immortalwrt']) {
+    const prefix = dist + '-zte-zx279133-zte_zxslc-sr1010-max';
+    const sys = prefix + '-squashfs-sysupgrade.bin', rescue = prefix + '-initramfs.itb', manifest = prefix + '.manifest';
+    const images = [{ name: sys, type: 'sysupgrade', filesystem: 'squashfs' },
+      { name: rescue, type: 'kernel', filesystem: 'initramfs' }];
+    const profile = { image_prefix: prefix, supported_devices: ['zte,zx279133-sr1010-max'], images };
+    const choose = (files, patch = {}, ramdisk = true) => resolveBuildOutputs({
+      target: 'zte/zx279133', profiles: { 'zte_zxslc-sr1010-max': { ...profile, ...patch } }
+    }, files, ramdisk);
+    const files = [sys, rescue, manifest];
+    assert.deepEqual(choose(files), { imageName: sys, selectedImages: [sys, rescue], manifestName: manifest });
+    assert.deepEqual(choose([sys, manifest], { images: images.slice(0, 1) }, false).selectedImages, [sys]);
+    for (const missing of files) assert.throws(() => choose(files.filter(f => f !== missing)));
+    for (const f of files) assert.throws(() => choose([...files, f.replace(dist, dist === 'zwrt' ? 'immortalwrt' : 'zwrt')]));
+    for (const patch of [{ supported_devices: ['zte,zx279133-sr1010'] }, { image_prefix: '../' + prefix },
+      { images: [...images, images[0]] }, { images: [{ ...images[0], type: 'factory' }, images[1]] },
+      { images: [{ ...images[0], name: sys.replace('-max-', '-') }, images[1]] }])
+      assert.throws(() => choose(files, patch));
+  }
 });

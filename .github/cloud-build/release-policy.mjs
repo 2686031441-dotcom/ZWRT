@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 
 export const ROLLING_TAG = 'sr1010-max-next';
 function check(ok, text) { if (!ok) throw Error(text); }
-const generatedName = name => /^(?:sr1010-max-next-r[0-9]+(?:\+[0-9]+)?-[0-9a-f]+\.bin|immortalwrt-zte-zx279133-zte_zxslc-sr1010-max[^/]*\.(?:bin|itb|manifest)|SHA256SUMS|image-verification\.json|build-provenance\.json|selection\.json|update-manifest\.json|sr1010-max-build-record\.tar\.gz)$/.test(name);
+const generatedName = name => /^(?:sr1010-max-next-r[0-9]+(?:\+[0-9]+)?-[0-9a-f]+\.bin|(?:zwrt|immortalwrt)-zte-zx279133-zte_zxslc-sr1010-max(?:-squashfs-sysupgrade\.bin|-initramfs\.itb|\.manifest)|SHA256SUMS|image-verification\.json|build-provenance\.json|selection\.json|update-manifest\.json|sr1010-max-build-record\.tar\.gz)$/.test(name);
 export function obsoleteAssets(release, expected) {
   check(release.tag_name === ROLLING_TAG && Array.isArray(release.assets), 'Wrong rolling release');
   for (const item of expected) {

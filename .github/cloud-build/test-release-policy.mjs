@@ -22,3 +22,15 @@ test('Only obsolete SR1010 unique-run releases are migrated; fixed and unrelated
     [{tag_name:'sr1010-max-next-124-1',draft:true},{tag_name:'other-project-123-1'},{tag_name:'sr1010-max-next-abc'}]]),
     ['sr1010-max-next-123-1']);
 });
+
+test('Release accepts only the exact SR1010 Max output names for either official prefix', () => {
+  const verify = file => obsoleteAssets({ tag_name: ROLLING_TAG, assets: [current, { ...current, id: 14, name: file }] },
+    [...expected, { ...expected[0], name: file }]);
+  for (const dist of ['zwrt', 'immortalwrt']) {
+    const prefix = dist + '-zte-zx279133-zte_zxslc-sr1010-max';
+    for (const end of ['-squashfs-sysupgrade.bin', '-initramfs.itb', '.manifest'])
+      assert.deepEqual(verify(prefix + end), []);
+    for (const end of ['-factory.bin', '-copy.manifest', '2-initramfs.itb', '-notes.bin'])
+      assert.throws(() => verify(prefix + end), /Unexpected current asset/);
+  }
+});

@@ -77,10 +77,7 @@ compile)
 collect)
     cd "$source_dir"
     git diff --exit-code > "$record_dir/tracked-source.diff"
-    image=bin/targets/zte/zx279133/immortalwrt-zte-zx279133-zte_zxslc-sr1010-max-squashfs-sysupgrade.bin
-    [[ -s "$image" ]]
-    staging_dir/host/bin/fwtool -i "$record_dir/image-metadata.json" "$image"
-    node "$control_dir/build-config.mjs" verify-images
+    node "$control_dir/build-config.mjs" verify-images 2>&1 | tee "$record_dir/verify-images.log"
     printf '### Firmware verified\n\nSR1010 Max firmware and build records are available under Artifacts.\n\nThis verifies build outputs; it is not a device boot or network test.\n' >> "$GITHUB_STEP_SUMMARY"
     ;;
 diagnostics)

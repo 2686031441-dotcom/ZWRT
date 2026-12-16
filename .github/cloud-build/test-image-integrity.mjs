@@ -1,4 +1,6 @@
 import test from 'node:test';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -137,4 +139,57 @@ test('Complete sysupgrade structure passes, but a different CONTROL board fails'
     fs.writeFileSync(file, make([['CONTROL', Buffer.from('BOARD=another\n')], ...members.slice(1)]));
     assert.throws(() => inspectSysupgrade(file), /CONTROL board/);
   } finally { if (fs.existsSync(file)) fs.unlinkSync(file); fs.rmdirSync(directory); }
+});
+
+test('Run #8 naming regression: collect -> verify -> prepare-release, with no network or publication', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zwrt-collect-'));
+  try {
+    const source = path.join(dir, 'zwrt-source'), target = path.join(source, 'bin/targets/zte/zx279133');
+    const bin = path.join(source, 'staging_dir/host/bin'), record = path.join(dir, 'build-record');
+    const controls = fileURLToPath(new URL('.', import.meta.url));
+    const env = { ...process.env, GITHUB_WORKSPACE: dir, RUNNER_TEMP: dir, GITHUB_OUTPUT: '',
+      SOURCE_SHA: '15f21c4a1342346522f4a75b22f34eea509386d6', GITHUB_EVENT_NAME: 'push',
+      GITHUB_REPOSITORY: '2686031441-dotcom/ZWRT', GITHUB_STEP_SUMMARY: path.join(dir, 'summary') };
+    const helper = phase => execFileSync(process.execPath, [path.join(controls, 'build-config.mjs'), phase], { env });
+    const collect = () => execFileSync('bash', [path.join(controls, 'build.sh'), 'collect'], { env });
+    for (const d of [target, bin]) fs.mkdirSync(d, { recursive: true });
+    execFileSync('git', ['init', '--quiet', source]);
+    helper('plan');
+    const info = metadata(); info.version.revision = 'r0+38693-15f21c4a13';
+    const device = 'zte_zxslc-sr1010-max', prefix = 'zwrt-zte-zx279133-' + device;
+    const image = prefix + '-squashfs-sysupgrade.bin', rescue = prefix + '-initramfs.itb';
+    // A fixture double supplies only fwtool's metadata output. The independent byte checks still run.
+    fs.writeFileSync(path.join(bin, 'fwtool'), '#!/bin/sh\nset -eu\n[ "$1" = "-i" ]\n[ "$3" = "' +
+      path.join(target, image) + '" ]\ncp "$GITHUB_WORKSPACE/fixture.json" "$2"\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(dir, 'fixture.json'), JSON.stringify(info));
+    const members = [['CONTROL', Buffer.from('BOARD=' + board + '\n')], ['kernel', wrappedKernel()], ['root', squashfs()]];
+    const data = withFooter(tar(members.map(([name, b]) => ['sysupgrade-' + board + '/' + name, b])), info);
+    const images = [[image, data, 'sysupgrade', 'squashfs'], [rescue, fit(), 'kernel', 'initramfs']].map(
+      ([name, bytes, type, filesystem]) => {
+        fs.writeFileSync(path.join(target, name), bytes);
+        return { name, type, filesystem, sha256: crypto.createHash('sha256').update(bytes).digest('hex'), size: bytes.length };
+      });
+    fs.writeFileSync(path.join(target, 'sha256sums'), images.map(i => i.sha256 + '  ' + i.name).join('\n'));
+    const profiles = { target: 'zte/zx279133', arch_packages: 'aarch64_cortex-a53',
+      linux_kernel: { version: '7.3.9', release: '1', vermagic: 'a'.repeat(32) },
+      profiles: { [device]: { images, image_prefix: prefix, supported_devices: info.supported_devices } } };
+    fs.writeFileSync(path.join(target, 'profiles.json'), JSON.stringify(profiles));
+    const packages = ['kmod-zte-npu', 'kmod-zte-fnoffload', 'kmod-npu-tun', 'kmod-zte-rtl8372n',
+      'kmod-usb-storage', 'kmod-usb-storage-uas', 'automount', 'block-mount', 'openssh-sftp-server',
+      'kmod-wireguard', 'wireguard-tools', 'luci-proto-wireguard', 'kmod-ip6-tunnel', 'luci-app-prism', 'luci-app-fwupdate'];
+    const manifest = ['kernel - 7.3.9~' + 'a'.repeat(32) + '-r1', ...packages.map(p => p + ' - 7.3.9-r1')].join('\n');
+    fs.writeFileSync(path.join(target, prefix + '.manifest'), manifest);
+    const config = fs.readFileSync(path.join(record, 'config.seed'), 'utf8') + 'CONFIG_ARCH="aarch64"\nCONFIG_CPU_TYPE="cortex-a53"\n' +
+      packages.map(p => 'CONFIG_PACKAGE_' + p + '=y').join('\n');
+    fs.writeFileSync(path.join(source, '.config'), config);
+    fs.writeFileSync(path.join(record, 'full.config'), config);
+    collect();
+    const out = path.join(dir, 'firmware');
+    assert.deepEqual(fs.readFileSync(path.join(out, image)), data);
+    helper('prepare-release');
+    assert.deepEqual(fs.readFileSync(path.join(out, 'sr1010-max-next-r0+38693-15f21c4a13.bin')), data);
+    fs.writeFileSync(path.join(target, 'sha256sums'), 'wrong\n');
+    assert.throws(collect);
+    assert.match(fs.readFileSync(path.join(record, 'verify-images.log'), 'utf8'), /Build checksum mismatch/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
