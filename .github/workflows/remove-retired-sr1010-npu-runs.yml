@@ -1,7 +1,10 @@
-name: Remove confirmed retired SR1010 NPU Actions runs (one time)
+name: Finish confirmed SR1010 NPU orphan artifact cleanup (one time)
 on:
   push:
     branches: ['maintenance/remove-retired-sr1010-npu-runs-20261216']
+    paths:
+      - '.github/workflows/remove-retired-sr1010-npu-runs.yml'
+      - '.github/maintenance/retired-sr1010-npu-runs/cleanup-artifacts.cjs'
 permissions: {}
 concurrency:
   group: retired-sr1010-npu-20261216
@@ -12,7 +15,8 @@ jobs:
       github.repository == '2686031441-dotcom/ZWRT' &&
       github.repository_id == '1483468140' &&
       github.ref == 'refs/heads/maintenance/remove-retired-sr1010-npu-runs-20261216' &&
-      github.event.created == true && github.run_attempt == '1'
+      github.event.created == false &&
+      github.event.before == 'a06b7bf148cc4aa2bc77b0ad79ec8dec77b0ca1d' && github.run_attempt == '1'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -23,8 +27,8 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: .github/maintenance/retired-sr1010-npu-runs
-      - name: Preflight the reviewed manifest and delete only the confirmed runs
-        run: node .github/maintenance/retired-sr1010-npu-runs/cleanup.cjs
+      - name: Verify approved orphan artifacts, then delete only those identities
+        run: node .github/maintenance/retired-sr1010-npu-runs/cleanup-artifacts.cjs
         env:
           GH_TOKEN: ${{ github.token }}
           APPROVED_MANIFEST_SHA256: '05aae5eecde1c7fe472c3556e540fe1e2c2f34cb34be46631a58c03eaa069d57'
