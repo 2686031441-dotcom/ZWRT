@@ -1,0 +1,30 @@
+name: Remove confirmed retired SR1010 NPU Actions runs (one time)
+on:
+  push:
+    branches: ['maintenance/remove-retired-sr1010-npu-runs-20261216']
+permissions: {}
+concurrency:
+  group: retired-sr1010-npu-20261216
+  cancel-in-progress: false
+jobs:
+  clean:
+    if: >-
+      github.repository == '2686031441-dotcom/ZWRT' &&
+      github.repository_id == '1483468140' &&
+      github.ref == 'refs/heads/maintenance/remove-retired-sr1010-npu-runs-20261216' &&
+      github.event.created == true && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/maintenance/retired-sr1010-npu-runs
+      - name: Preflight the reviewed manifest and delete only the confirmed runs
+        run: node .github/maintenance/retired-sr1010-npu-runs/cleanup.cjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPROVED_MANIFEST_SHA256: '05aae5eecde1c7fe472c3556e540fe1e2c2f34cb34be46631a58c03eaa069d57'
