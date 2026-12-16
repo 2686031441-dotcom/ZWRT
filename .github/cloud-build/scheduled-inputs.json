@@ -3,7 +3,7 @@
   "mwan3": false,
   "upnp": false,
   "iptv": false,
-  "fwupdate": false,
+  "fwupdate": true,
   "lxc": false,
   "extra_packages": "",
   "initramfs": true,

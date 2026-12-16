@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { makePlan, seedConfig, verifyConfig, feedLocks, verifyMetadata, verifyPartitionSizes, readTarEntries, requireManifest } from './build-config.mjs';
+import { makePlan, seedConfig, verifyConfig, feedLocks, verifyMetadata, verifyPartitionSizes, readTarEntries, requireManifest, updateImageName, updateDefaults } from './build-config.mjs';
 
 test('Optional plugins stay unselected; explicit and extra selections are honored', () => {
   assert.deepEqual(makePlan({}).packages, []);
@@ -23,6 +23,7 @@ test('Scheduled runs use the checked-in profile; manual selections stay independ
   const helper = fileURLToPath(new URL('./build-config.mjs', import.meta.url));
   const profile = JSON.parse(fs.readFileSync(new URL('./scheduled-inputs.json', import.meta.url), 'utf8'));
   assert.equal(profile.prism, true);
+  assert.equal(profile.fwupdate, true);
   assert.equal(profile.download_cache, true);
   for (const [event, inputs, expected] of [
     ['schedule', { prism: false, download_cache: false }, makePlan(profile)],
@@ -42,8 +43,20 @@ test('Scheduled runs use the checked-in profile; manual selections stay independ
       const provenance = JSON.parse(fs.readFileSync(path.join(dir, 'build-record/build-provenance.json'), 'utf8'));
       assert.equal(provenance.official_branch, 'next');
       assert.equal(provenance.synced_repository_commit, 'c'.repeat(40));
+      if (event === 'schedule') {
+        assert.equal(provenance.firmware_update.repository, '2686031441-dotcom/ZWRT');
+        assert.equal(provenance.firmware_update.auto_install, false);
+        assert.match(fs.readFileSync(path.join(dir, 'build-record/fwupdate.config'), 'utf8'), /option repo '2686031441-dotcom\/ZWRT'/);
+      } else assert.equal(provenance.firmware_update, null);
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   }
+});
+test('Official updater gets a monotonic revision, matching source hash and safe repository defaults', () => {
+  assert.equal(updateImageName('r38640-15f21c4a13', '15f21c4a1342346522f4a75b22f34eea509386d6'), 'sr1010-max-next-r38640-15f21c4a13.bin');
+  for (const revision of ['r0-15f21c4a13', 'r38640-deadbeef', '../image.bin', null])
+    assert.throws(() => updateImageName(revision, '15f21c4a1342346522f4a75b22f34eea509386d6'));
+  assert.match(updateDefaults('2686031441-dotcom/ZWRT'), /option auto_check '1'/);
+  for (const repo of ["owner/repo';evil", 'https://github.com/owner/repo', undefined]) assert.throws(() => updateDefaults(repo));
 });
 test('Reject silent loss of packages, drivers, board choice or ramdisk option', () => {
   const plan = makePlan({ prism: true });

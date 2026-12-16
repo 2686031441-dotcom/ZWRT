@@ -11,6 +11,15 @@ export const FEATURES = {
   iptv: ['luci-app-zte-iptv'], fwupdate: ['luci-app-fwupdate'], lxc: ['luci-app-lxc'],
 };
 export const DEVICE = 'zte_zxslc-sr1010-max';
+export function updateImageName(revision, sourceSha) {
+  const match = /^r([1-9][0-9]*)(?:\+([0-9]+))?-([0-9a-f]{7,40})$/.exec(revision ?? '');
+  check(match && /^[0-9a-f]{40}$/.test(sourceSha ?? '') && sourceSha.startsWith(match[3]), 'Invalid or shallow firmware revision for fwupdate.');
+  return `sr1010-max-next-${revision}.bin`;
+}
+export function updateDefaults(repository) {
+  check(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository ?? ''), 'Invalid firmware update repository.');
+  return `config fwupdate 'main'\n\toption auto_check '1'\n\toption repo '${repository}'\n`;
+}
 const REQUIRED = ['kmod-zte-npu', 'kmod-zte-fnoffload', 'kmod-npu-tun', 'kmod-zte-rtl8372n'];
 function check(ok, message) { if (!ok) throw new Error(message); }
 function bool(value, fallback = false) {
@@ -111,6 +120,9 @@ function main(phase) {
       ? JSON.parse(fs.readFileSync(new URL('./scheduled-inputs.json', import.meta.url), 'utf8'))
       : JSON.parse(process.env.INPUTS_JSON || '{}');
     const plan = makePlan(inputs);
+    const updater = plan.packages.includes('luci-app-fwupdate')
+      ? { repository: process.env.GITHUB_REPOSITORY, auto_check: true, auto_install: false } : null;
+    if (updater) fs.writeFileSync(path.join(record, 'fwupdate.config'), updateDefaults(updater.repository));
     if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `download_cache=${plan.download_cache}\n`);
     writeJson(planFile, plan); fs.writeFileSync(path.join(record, 'config.seed'), seedConfig(plan));
     fs.writeFileSync(path.join(record, 'selected-packages.txt'), plan.packages.join('\n') + '\n');
@@ -118,6 +130,7 @@ function main(phase) {
       official_repository: 'fxfall/ZWRT', official_branch: 'next', source_commit: process.env.SOURCE_SHA,
       trigger_event: process.env.GITHUB_EVENT_NAME,
       synced_repository_commit: process.env.RELEASE_TARGET,
+      firmware_update: updater,
       workflow_commit: process.env.GITHUB_SHA, run_url: `https://github.com/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`,
       selection: plan });
     console.log(JSON.stringify(plan)); return;
@@ -131,6 +144,26 @@ function main(phase) {
     writeJson(path.join(record, 'feeds-locked.json'), locks); return;
   }
   const plan = JSON.parse(fs.readFileSync(planFile, 'utf8'));
+  if (phase === 'prepare-release') {
+    const out = path.join(workspace, 'firmware');
+    const verified = JSON.parse(fs.readFileSync(path.join(out, 'image-verification.json'), 'utf8'));
+    check(verified.passed === true && verified.source_commit === process.env.SOURCE_SHA && verified.device === DEVICE, 'Release verification does not match this build.');
+    const image = verified.images.find(i => i.name.endsWith('-squashfs-sysupgrade.bin'));
+    check(image, 'Verified sysupgrade image is missing.');
+    const name = updateImageName(verified.metadata.version.revision, process.env.SOURCE_SHA);
+    const original = path.join(out, image.name);
+    check(sha256(original) === image.sha256, 'Verified image changed before publication.');
+    fs.copyFileSync(original, path.join(out, name));
+    const sums = fs.readFileSync(path.join(out, 'SHA256SUMS'), 'utf8').trimEnd().split('\n').filter(l => !l.endsWith(`  ${name}`));
+    sums.push(`${image.sha256}  ${name}`);
+    fs.writeFileSync(path.join(out, 'SHA256SUMS'), sums.join('\n') + '\n');
+    const update = { repository: process.env.GITHUB_REPOSITORY, branch: 'next',
+      revision: verified.metadata.version.revision, source_commit: process.env.SOURCE_SHA,
+      image: name, sha256: image.sha256, bytes: fs.statSync(original).size };
+    writeJson(path.join(out, 'update-manifest.json'), update);
+    writeJson(path.join(record, 'update-manifest.json'), update);
+    return;
+  }
   if (phase === 'verify-config') {
     verifyConfig(fs.readFileSync(path.join(source, '.config'), 'utf8'), plan); return;
   }

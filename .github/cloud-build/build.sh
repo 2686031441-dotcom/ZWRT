@@ -40,8 +40,10 @@ source)
     [[ ! -e "$source_dir" ]] || { echo 'Source directory already exists.' >&2; exit 1; }
     git init "$source_dir"
     git -C "$source_dir" remote add origin https://github.com/fxfall/ZWRT.git
-    git -C "$source_dir" fetch --depth=1 origin "$SOURCE_SHA"
+    # fwupdate compares the rNNNNN revision count; a shallow r0 build cannot track updates.
+    git -C "$source_dir" fetch --no-tags origin "$SOURCE_SHA"
     git -C "$source_dir" checkout --detach FETCH_HEAD
+    [[ "$(git -C "$source_dir" rev-parse --is-shallow-repository)" == false ]]
     [[ "$(git -C "$source_dir" rev-parse HEAD)" == "$SOURCE_SHA" ]]
     cp "$source_dir/feeds.conf.default" "$record_dir/feeds.conf.default"
     node "$control_dir/build-config.mjs" feed-locks
@@ -51,6 +53,10 @@ configure)
     ./scripts/feeds update -a 2>&1 | tee "$record_dir/feeds-update.log"
     ./scripts/feeds install -a 2>&1 | tee "$record_dir/feeds-install.log"
     node "$control_dir/build-config.mjs" verify-feeds
+    if [[ -f "$record_dir/fwupdate.config" ]]; then
+        mkdir -p files/etc/config
+        cp "$record_dir/fwupdate.config" files/etc/config/fwupdate
+    fi
     cp "$record_dir/config.seed" .config
     make defconfig 2>&1 | tee "$record_dir/defconfig.log"
     cp .config "$record_dir/full.config"
