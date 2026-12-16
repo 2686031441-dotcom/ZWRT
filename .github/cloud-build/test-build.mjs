@@ -19,7 +19,7 @@ test('Reject shell/config injection and malformed inputs', () => {
   assert.throws(() => makePlan({ prism: 'yes' }));
   assert.throws(() => makePlan({ parallel_jobs: '99' }));
 });
-test('Scheduled runs use the checked-in profile; manual selections stay independent', () => {
+test('Scheduled and explicit push builds use the checked-in profile; manual selections stay independent', () => {
   const helper = fileURLToPath(new URL('./build-config.mjs', import.meta.url));
   const profile = JSON.parse(fs.readFileSync(new URL('./scheduled-inputs.json', import.meta.url), 'utf8'));
   assert.equal(profile.prism, true);
@@ -27,6 +27,7 @@ test('Scheduled runs use the checked-in profile; manual selections stay independ
   assert.equal(profile.download_cache, true);
   for (const [event, inputs, expected] of [
     ['schedule', { prism: false, download_cache: false }, makePlan(profile)],
+    ['push', {}, makePlan(profile)],
     ['workflow_dispatch', { upnp: true, initramfs: false, download_cache: false }, makePlan({ upnp: true, initramfs: false, download_cache: false })],
   ]) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zwrt-event-plan-'));
@@ -43,7 +44,7 @@ test('Scheduled runs use the checked-in profile; manual selections stay independ
       const provenance = JSON.parse(fs.readFileSync(path.join(dir, 'build-record/build-provenance.json'), 'utf8'));
       assert.equal(provenance.official_branch, 'next');
       assert.equal(provenance.synced_repository_commit, 'c'.repeat(40));
-      if (event === 'schedule') {
+      if (event !== 'workflow_dispatch') {
         assert.equal(provenance.firmware_update.repository, '2686031441-dotcom/ZWRT');
         assert.equal(provenance.firmware_update.auto_install, false);
         assert.match(fs.readFileSync(path.join(dir, 'build-record/fwupdate.config'), 'utf8'), /option repo '2686031441-dotcom\/ZWRT'/);

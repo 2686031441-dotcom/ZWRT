@@ -116,7 +116,7 @@ function main(phase) {
   const source = path.join(process.env.RUNNER_TEMP, 'zwrt-source');
   const planFile = path.join(record, 'selection.json');
   if (phase === 'plan') {
-    const inputs = process.env.GITHUB_EVENT_NAME === 'schedule'
+    const inputs = ['schedule', 'push'].includes(process.env.GITHUB_EVENT_NAME)
       ? JSON.parse(fs.readFileSync(new URL('./scheduled-inputs.json', import.meta.url), 'utf8'))
       : JSON.parse(process.env.INPUTS_JSON || '{}');
     const plan = makePlan(inputs);

@@ -81,7 +81,7 @@ jobs:
 
   sync:
     name: Sync upstream and freeze source revision
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[build-firmware]'))
     needs: validate
     runs-on: ubuntu-22.04
     timeout-minutes: 15

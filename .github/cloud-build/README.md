@@ -9,7 +9,7 @@
 - 手动运行：进入 **Actions → Build SR1010 Max - Official → Run workflow**，分支选择 `master`，按需勾选插件。手动选项保持原有默认值，构建源同样为 `next`。
 - 官方机型默认的 USB 存储/自动挂载、SFTP 等组件随上游设备配置保留，不用复制 AV5 的机型配置。
 - `luci-app-fwupdate` 与其依赖 `fwupdate` 均使用官方 `next` 的 `package/utils` 实现。预设检查本构建仓库 `2686031441-dotcom/ZWRT` 的 Releases；自动服务只检查版本，下载/升级需用户操作。
-- 向云编译控制文件推送修改仅运行自检，不会立即完整编译。
+- 向云编译控制文件推送普通修改仅运行自检；提交信息包含 `[build-firmware]` 时会立即完整构建一次，使用与定时任务相同的选包。保留网页手动入口。
 
 ## 每次执行
 
