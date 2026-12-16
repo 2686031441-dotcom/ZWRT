@@ -1,6 +1,9 @@
 name: Build SR1010 Max - Official
 
 on:
+  schedule:
+    # Daily 03:00 Asia/Shanghai (19:00 UTC on the preceding day).
+    - cron: '0 19 * * *'
   workflow_dispatch:
     inputs:
       prism:
@@ -73,12 +76,12 @@ jobs:
           persist-credentials: false
       - name: Check scripts and selection/image validation
         run: |
-          bash -n .github/cloud-build/build.sh .github/cloud-build/sync-upstream.sh
+          for script in .github/cloud-build/*.sh; do bash -n "$script"; done
           node --test .github/cloud-build/test-build.mjs .github/cloud-build/test-image-integrity.mjs
 
   sync:
     name: Sync upstream and freeze source revision
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
     needs: validate
     runs-on: ubuntu-22.04
     timeout-minutes: 15
@@ -86,12 +89,13 @@ jobs:
       contents: write
     outputs:
       source_sha: ${{ steps.source.outputs.source_sha }}
+      repository_sha: ${{ steps.source.outputs.repository_sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: master
           fetch-depth: 0
-      - name: Merge upstream without discarding cloud controls
+      - name: Merge upstream next without discarding cloud controls
         id: source
         run: bash .github/cloud-build/sync-upstream.sh
 
@@ -100,8 +104,11 @@ jobs:
     needs: [validate, sync]
     runs-on: ubuntu-22.04
     timeout-minutes: 350
+    permissions:
+      contents: write
     env:
       SOURCE_SHA: ${{ needs.sync.outputs.source_sha }}
+      RELEASE_TARGET: ${{ needs.sync.outputs.repository_sha }}
       INPUTS_JSON: ${{ toJSON(inputs) }}
       DEBIAN_FRONTEND: noninteractive
     steps:
@@ -111,13 +118,14 @@ jobs:
           sparse-checkout: .github/cloud-build
           persist-credentials: false
       - name: Save selected options
+        id: plan
         run: node .github/cloud-build/build-config.mjs plan
       - name: Reclaim runner disk and install build dependencies
         run: bash .github/cloud-build/build.sh environment
       - name: Check out untouched official source
         run: bash .github/cloud-build/build.sh source
       - name: Restore source downloads
-        if: inputs.download_cache
+        if: steps.plan.outputs.download_cache == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/zwrt-source/dl
@@ -144,6 +152,11 @@ jobs:
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
+      - name: Publish verified firmware and build records
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/cloud-build/publish-release.sh
       - name: Upload build record and logs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

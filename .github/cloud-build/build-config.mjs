@@ -107,11 +107,17 @@ function main(phase) {
   const source = path.join(process.env.RUNNER_TEMP, 'zwrt-source');
   const planFile = path.join(record, 'selection.json');
   if (phase === 'plan') {
-    const plan = makePlan(JSON.parse(process.env.INPUTS_JSON || '{}'));
+    const inputs = process.env.GITHUB_EVENT_NAME === 'schedule'
+      ? JSON.parse(fs.readFileSync(new URL('./scheduled-inputs.json', import.meta.url), 'utf8'))
+      : JSON.parse(process.env.INPUTS_JSON || '{}');
+    const plan = makePlan(inputs);
+    if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `download_cache=${plan.download_cache}\n`);
     writeJson(planFile, plan); fs.writeFileSync(path.join(record, 'config.seed'), seedConfig(plan));
     fs.writeFileSync(path.join(record, 'selected-packages.txt'), plan.packages.join('\n') + '\n');
     writeJson(path.join(record, 'build-provenance.json'), { started_at: new Date().toISOString(),
-      official_repository: 'fxfall/ZWRT', source_commit: process.env.SOURCE_SHA,
+      official_repository: 'fxfall/ZWRT', official_branch: 'next', source_commit: process.env.SOURCE_SHA,
+      trigger_event: process.env.GITHUB_EVENT_NAME,
+      synced_repository_commit: process.env.RELEASE_TARGET,
       workflow_commit: process.env.GITHUB_SHA, run_url: `https://github.com/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`,
       selection: plan });
     console.log(JSON.stringify(plan)); return;
@@ -161,6 +167,7 @@ function main(phase) {
   fs.writeFileSync(path.join(out, 'SHA256SUMS'), hashes.map(h => `${h.sha256}  ${h.name}`).join('\n') + '\n');
   for (const n of [manifestName, 'profiles.json', 'version.buildinfo', 'feeds.buildinfo', 'config.buildinfo'])
     if (fs.existsSync(path.join(target, n))) fs.copyFileSync(path.join(target, n), path.join(record, n));
+  fs.copyFileSync(path.join(target, manifestName), path.join(out, manifestName));
   const result = { passed: true, source_commit: process.env.SOURCE_SHA, device: DEVICE, metadata, sizes, images: hashes,
     selected_packages_verified: plan.packages, local_patches_applied: false, device_boot_tested: false,
     offline_integrity: integrity, package_consistency: consistency, initramfs_integrity: initramfsChecks,

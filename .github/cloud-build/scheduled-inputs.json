@@ -1,0 +1,12 @@
+{
+  "prism": true,
+  "mwan3": false,
+  "upnp": false,
+  "iptv": false,
+  "fwupdate": false,
+  "lxc": false,
+  "extra_packages": "",
+  "initramfs": true,
+  "parallel_jobs": "4",
+  "download_cache": true
+}

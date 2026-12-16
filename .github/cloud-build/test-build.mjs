@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { makePlan, seedConfig, verifyConfig, feedLocks, verifyMetadata, verifyPartitionSizes, readTarEntries, requireManifest } from './build-config.mjs';
 
 test('Optional plugins stay unselected; explicit and extra selections are honored', () => {
@@ -16,6 +18,32 @@ test('Reject shell/config injection and malformed inputs', () => {
     assert.throws(() => makePlan({ extra_packages }));
   assert.throws(() => makePlan({ prism: 'yes' }));
   assert.throws(() => makePlan({ parallel_jobs: '99' }));
+});
+test('Scheduled runs use the checked-in profile; manual selections stay independent', () => {
+  const helper = fileURLToPath(new URL('./build-config.mjs', import.meta.url));
+  const profile = JSON.parse(fs.readFileSync(new URL('./scheduled-inputs.json', import.meta.url), 'utf8'));
+  assert.equal(profile.prism, true);
+  assert.equal(profile.download_cache, true);
+  for (const [event, inputs, expected] of [
+    ['schedule', { prism: false, download_cache: false }, makePlan(profile)],
+    ['workflow_dispatch', { upnp: true, initramfs: false, download_cache: false }, makePlan({ upnp: true, initramfs: false, download_cache: false })],
+  ]) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zwrt-event-plan-'));
+    try {
+      const output = path.join(dir, 'outputs.txt');
+      execFileSync(process.execPath, [helper, 'plan'], { env: { ...process.env,
+        GITHUB_WORKSPACE: dir, RUNNER_TEMP: dir, GITHUB_OUTPUT: output,
+        GITHUB_EVENT_NAME: event, INPUTS_JSON: JSON.stringify(inputs), SOURCE_SHA: 'a'.repeat(40),
+        GITHUB_SHA: 'b'.repeat(40), RELEASE_TARGET: 'c'.repeat(40),
+        GITHUB_REPOSITORY: '2686031441-dotcom/ZWRT', GITHUB_RUN_ID: '123',
+      } });
+      assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'build-record/selection.json'), 'utf8')), expected);
+      assert.equal(fs.readFileSync(output, 'utf8'), `download_cache=${expected.download_cache}\n`);
+      const provenance = JSON.parse(fs.readFileSync(path.join(dir, 'build-record/build-provenance.json'), 'utf8'));
+      assert.equal(provenance.official_branch, 'next');
+      assert.equal(provenance.synced_repository_commit, 'c'.repeat(40));
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  }
 });
 test('Reject silent loss of packages, drivers, board choice or ramdisk option', () => {
   const plan = makePlan({ prism: true });
