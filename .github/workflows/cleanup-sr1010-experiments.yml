@@ -1,0 +1,22 @@
+name: Remove retired SR1010 experiment branches
+on:
+  push:
+    branches: [master]
+    paths:
+      - '.github/maintenance/sr1010-cleanup-20261216.json'
+permissions:
+  contents: write
+concurrency:
+  group: sr1010-experiment-cleanup-20261216
+  cancel-in-progress: false
+jobs:
+  cleanup:
+    if: github.repository == '2686031441-dotcom/ZWRT'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/maintenance
+      - name: Remove only the approved unchanged experiment branches
+        run: node .github/maintenance/delete-sr1010-experiments.mjs
