@@ -8,6 +8,7 @@
 - 定时选项独立保存，不继承上一次手动勾选。修改该 JSON 即可调整后续自动构建。
 - 手动运行：进入 **Actions → Build SR1010 Max - Official → Run workflow**，分支选择 `master`，按需勾选插件。手动选项保持原有默认值，构建源同样为 `next`。
 - 官方机型默认的 USB 存储/自动挂载、SFTP 等组件随上游设备配置保留，不用复制 AV5 的机型配置。
+- 发布前再次核对 USB/自动挂载、SFTP、WireGuard/IPv6 隧道等保留组件的实际配置与设备 manifest，缺失时停止发布。
 - `luci-app-fwupdate` 与其依赖 `fwupdate` 均使用官方 `next` 的 `package/utils` 实现。预设检查本构建仓库 `2686031441-dotcom/ZWRT` 的 Releases；自动服务只检查版本，下载/升级需用户操作。
 - 向云编译控制文件推送普通修改仅运行自检；提交信息包含 `[build-firmware]` 时会立即完整构建一次，使用与定时任务相同的选包。保留网页手动入口。
 

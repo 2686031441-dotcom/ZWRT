@@ -21,7 +21,9 @@ export function updateDefaults(repository) {
   check(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository ?? ''), 'Invalid firmware update repository.');
   return `config fwupdate 'main'\n\toption auto_check '1'\n\toption repo '${repository}'\n`;
 }
-const REQUIRED = ['kmod-zte-npu', 'kmod-zte-fnoffload', 'kmod-npu-tun', 'kmod-zte-rtl8372n'];
+const REQUIRED = ['kmod-zte-npu', 'kmod-zte-fnoffload', 'kmod-npu-tun', 'kmod-zte-rtl8372n',
+  'kmod-usb-storage', 'kmod-usb-storage-uas', 'automount', 'block-mount', 'openssh-sftp-server',
+  'kmod-wireguard', 'wireguard-tools', 'luci-proto-wireguard', 'kmod-ip6-tunnel'];
 function check(ok, message) { if (!ok) throw new Error(message); }
 function bool(value, fallback = false) {
   if (value === undefined) return fallback;
@@ -149,6 +151,10 @@ function main(phase) {
     const out = path.join(workspace, 'firmware');
     const verified = JSON.parse(fs.readFileSync(path.join(out, 'image-verification.json'), 'utf8'));
     check(verified.passed === true && verified.source_commit === process.env.SOURCE_SHA && verified.device === DEVICE, 'Release verification does not match this build.');
+    verifyConfig(fs.readFileSync(path.join(record, 'full.config'), 'utf8'), plan);
+    const packageManifest = fs.readdirSync(out).filter(n => n.includes(DEVICE) && n.endsWith('.manifest'));
+    check(packageManifest.length === 1, 'Expected one device package manifest before publication.');
+    requireManifest(fs.readFileSync(path.join(out, packageManifest[0]), 'utf8'), [...REQUIRED, ...plan.packages]);
     const image = verified.images.find(i => i.name.endsWith('-squashfs-sysupgrade.bin'));
     check(image, 'Verified sysupgrade image is missing.');
     const name = updateImageName(verified.metadata.version.revision, process.env.SOURCE_SHA);

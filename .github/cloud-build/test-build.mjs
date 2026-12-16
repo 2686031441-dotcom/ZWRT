@@ -63,9 +63,13 @@ test('Official updater gets a monotonic revision, matching source hash and safe 
 });
 test('Reject silent loss of packages, drivers, board choice or ramdisk option', () => {
   const plan = makePlan({ prism: true });
-  const config = seedConfig(plan) + ['kmod-zte-npu', 'kmod-zte-fnoffload', 'kmod-npu-tun', 'kmod-zte-rtl8372n'].map(p => `CONFIG_PACKAGE_${p}=y`).join('\n');
+  const config = seedConfig(plan) + ['kmod-zte-npu', 'kmod-zte-fnoffload', 'kmod-npu-tun', 'kmod-zte-rtl8372n',
+    'kmod-usb-storage', 'kmod-usb-storage-uas', 'automount', 'block-mount', 'openssh-sftp-server',
+    'kmod-wireguard', 'wireguard-tools', 'luci-proto-wireguard', 'kmod-ip6-tunnel'].map(p => `CONFIG_PACKAGE_${p}=y`).join('\n');
   verifyConfig(config, plan);
   assert.throws(() => verifyConfig(config.replace('CONFIG_PACKAGE_luci-app-prism=y', ''), plan));
+  for (const p of ['automount', 'openssh-sftp-server', 'wireguard-tools'])
+    assert.throws(() => verifyConfig(config.replace(`CONFIG_PACKAGE_${p}=y`, ''), plan));
   assert.throws(() => verifyConfig(config + '\nCONFIG_TARGET_zte_zx279133_DEVICE_other=y', plan));
   assert.throws(() => verifyConfig(config.replace('CONFIG_TARGET_ROOTFS_INITRAMFS=y', ''), plan));
 });
