@@ -105,7 +105,7 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 350
     permissions:
-      contents: write
+      contents: read
     env:
       SOURCE_SHA: ${{ needs.sync.outputs.source_sha }}
       RELEASE_TARGET: ${{ needs.sync.outputs.repository_sha }}
@@ -152,11 +152,6 @@ jobs:
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
-      - name: Publish verified firmware and build records
-        if: success()
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash .github/cloud-build/publish-release.sh
       - name: Upload build record and logs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -166,3 +161,30 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
           compression-level: 6
+
+  publish:
+    name: Publish verified rolling firmware
+    needs: [build, sync]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: write
+    env:
+      SOURCE_SHA: ${{ needs.sync.outputs.source_sha }}
+      RELEASE_TARGET: ${{ needs.sync.outputs.repository_sha }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: .github/cloud-build
+          persist-credentials: false
+      - name: Download this run's verified firmware and records
+        env:
+          ARTIFACT_SUFFIX: ${{ github.run_number }}-${{ github.run_attempt }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "sr1010-max-official-$ARTIFACT_SUFFIX" --dir firmware
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "sr1010-max-build-record-$ARTIFACT_SUFFIX" --dir build-record
+      - name: Verify and overwrite the rolling release
+        run: bash .github/cloud-build/publish-release.sh

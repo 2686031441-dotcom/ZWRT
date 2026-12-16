@@ -12,8 +12,9 @@ export const FEATURES = {
 };
 export const DEVICE = 'zte_zxslc-sr1010-max';
 export function updateImageName(revision, sourceSha) {
-  const match = /^r([1-9][0-9]*)(?:\+([0-9]+))?-([0-9a-f]{7,40})$/.exec(revision ?? '');
-  check(match && /^[0-9a-f]{40}$/.test(sourceSha ?? '') && sourceSha.startsWith(match[3]), 'Invalid or shallow firmware revision for fwupdate.');
+  const match = /^r([0-9]+)(?:\+([0-9]+))?-([0-9a-f]{7,40})$/.exec(revision ?? '');
+  check(match && Number.isSafeInteger(Number(match[1]) + Number(match[2] ?? 0)) &&
+    Number(match[1]) + Number(match[2] ?? 0) > 0 && /^[0-9a-f]{40}$/.test(sourceSha ?? '') && sourceSha.startsWith(match[3]), 'Invalid or shallow firmware revision for fwupdate.');
   return `sr1010-max-next-${revision}.bin`;
 }
 export function updateDefaults(repository) {

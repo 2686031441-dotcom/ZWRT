@@ -22,6 +22,7 @@
 7. 上传校验通过的固件到 Artifacts，并在本仓库固定 Release `sr1010-max-next` 覆盖发布。新文件全部上传且 GitHub SHA256/大小核对通过后，清理上一版生成的附件并更新 Latest；失败时保留 Actions 错误日志及可用的构建记录。
 
 每次定时运行均重新构建，即使上游没有新增提交。`build-provenance.json` 记录上游分支/SHA、工作流 SHA、合并后的仓库 SHA、触发方式及选包。
+发布作为独立 job 读取本次校验通过的固件与记录，便于单独重试发布。更新插件兼容 `rNNNNN-hash`、`r0+NNNNN-hash` 等官方版本号格式。
 
 ## 下载与升级
 

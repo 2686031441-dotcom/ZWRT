@@ -54,7 +54,9 @@ test('Scheduled and explicit push builds use the checked-in profile; manual sele
 });
 test('Official updater gets a monotonic revision, matching source hash and safe repository defaults', () => {
   assert.equal(updateImageName('r38640-15f21c4a13', '15f21c4a1342346522f4a75b22f34eea509386d6'), 'sr1010-max-next-r38640-15f21c4a13.bin');
-  for (const revision of ['r0-15f21c4a13', 'r38640-deadbeef', '../image.bin', null])
+  assert.equal(updateImageName('r0+38640-15f21c4a13', '15f21c4a1342346522f4a75b22f34eea509386d6'), 'sr1010-max-next-r0+38640-15f21c4a13.bin');
+  assert.equal(updateImageName('r38000+640-15f21c4a13', '15f21c4a1342346522f4a75b22f34eea509386d6'), 'sr1010-max-next-r38000+640-15f21c4a13.bin');
+  for (const revision of ['r0-15f21c4a13', 'r0+0-15f21c4a13', 'r38640-deadbeef', '../image.bin', null])
     assert.throws(() => updateImageName(revision, '15f21c4a1342346522f4a75b22f34eea509386d6'));
   assert.match(updateDefaults('2686031441-dotcom/ZWRT'), /option auto_check '1'/);
   for (const repo of ["owner/repo';evil", 'https://github.com/owner/repo', undefined]) assert.throws(() => updateDefaults(repo));
