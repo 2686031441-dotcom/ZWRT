@@ -20,8 +20,15 @@
 
 ## 发布与升级
 
-**自动滚动 Release 暂停。** 旧脚本逐项覆盖附件，可能在新包完整验证前损坏旧包。`next` 的定时及手动流程只写构建产物，不创建 Release、不覆盖现有 Release 或标签。GitHub 固件更新插件仍保留原更新渠道设置，但 Artifacts 不会自动成为插件的可用更新。恢复发布的验收条件见 [Release 迁移方案](RELEASE-RESUME.md)。
+构建仍只生成并核验 Artifacts。独立的 **Publish verified SR1010 Max firmware** 在成功的 `next` 构建完成后执行：只读任务重新核对来源、镜像、配置、SHA256 和软件包；随后最小写权限任务把所有附件上传到新的私有草稿，核对 GitHub 大小与 SHA256 后，才一次公开新版本并设为 Latest。
+
+后台更新读取本仓库的 `releases/latest`，不依赖固定标签。每次发布采用独立内部标签 `sr1010-max-next-构建ID-尝试次数`，对外始终是最新已验证版本；不会逐项覆盖正在使用的旧附件。新 Latest 完整确认后清理此前由此发布器创建的旧版本；失败不清理旧版本，不改变旧附件。其他项目、历史手工版本和未完成草稿均不自动删除。旧 `publish-release.sh` 仍禁止执行。
+
+每天北京时间 03:00 构建成功后自动发布；GitHub 定时任务可能排队或延迟。后台只自动检查，刷入仍由用户确认。没有更新时显示已是当前版本；无 Release 时 GitHub 返回 404，不代表路由器代理失效。
+
+手动重试发布：Actions → Publish verified SR1010 Max firmware → Run workflow，选择 `next` 并填入成功构建的 Run ID。更旧固件或同计数不同源码会被拒绝。新流程首次推送时复用 2026-12-17 的成功构建 `49944638201`，不重新编译。
 
 离线检查不能代替路由器上的 `sysupgrade -T`、实机启动、网口、Prism 或 NPU 验收。本流程不连接或刷写路由器。已有产物可用 `node .github/cloud-build/image-integrity.mjs 固件路径 编译记录目录 报告路径` 重新离线核验。
 
 仅复用 `dl` 源码下载缓存；不复用 build_dir、工具链或本地 WSL 编译结果。Runner 编译前至少需 35 GiB 实际剩余空间，编译最多 350 分钟。
+

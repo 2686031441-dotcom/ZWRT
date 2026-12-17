@@ -1,0 +1,93 @@
+name: Publish verified SR1010 Max firmware
+
+on:
+  workflow_run:
+    workflows: ['Build SR1010 Max - Official']
+    branches: [next]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'Successful next build run ID to verify and publish'
+        type: string
+        required: true
+  push:
+    branches: [next]
+    paths: ['.github/workflows/publish-sr1010-max.yml']
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: sr1010-max-safe-publication
+  cancel-in-progress: false
+
+env:
+  # Bootstrap only: reuse today's successful official build without rebuilding.
+  SOURCE_RUN_ID: ${{ inputs.run_id || github.event.workflow_run.id || '49944638201' }}
+
+jobs:
+  verify:
+    if: >-
+      github.ref == 'refs/heads/next' &&
+      (github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'next' &&
+      github.event.workflow_run.head_repository.full_name == github.repository))
+    name: Recheck candidate with read-only permissions
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github
+          persist-credentials: false
+      - name: Run control and publication failure tests
+        run: |
+          for script in .github/cloud-build/*.sh; do bash -n "$script"; done
+          node --test .github/cloud-build/test-*.mjs
+      - name: Download exact successful build and recheck images and provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/cloud-build/safe-release.mjs prepare
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sr1010-publication-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            firmware/
+            build-record/
+            publication-run.json
+            publication-verified.json
+          if-no-files-found: error
+          retention-days: 3
+
+  publish:
+    name: Upload draft, verify all assets, then switch Latest
+    needs: verify
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/cloud-build
+          persist-credentials: false
+      - name: Download candidate verified by the read-only job
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            --name "sr1010-publication-candidate-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --dir .
+      - name: Publish complete verified release and retire only prior owned releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/cloud-build/safe-release.mjs publish
+      - name: Save publication result
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sr1010-publication-result-${{ github.run_id }}-${{ github.run_attempt }}
+          path: publication-*.json
+          retention-days: 14
