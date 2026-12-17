@@ -255,6 +255,7 @@
 		compatible = "ethernet-phy-id0000.84b9";
 		reg = <1>;
 		max-speed = <2500>;
+		timing-role = "preferred-slave";
 		reset-gpios = <&gpio0 1 GPIO_ACTIVE_LOW>;
 		reset-assert-us = <100000>;
 		reset-deassert-us = <100000>;

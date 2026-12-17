@@ -164,7 +164,7 @@ return view.extend({
 			var link = document.createElement('link');
 			link.id = 'zaudit-css';
 			link.rel = 'stylesheet';
-			link.href = L.resource('zte-audit/zte-audit.css') + '?v=1.0.0-r3';
+			link.href = L.resource('zte-audit/zte-audit.css') + '?v=1.0.0-r4';
 			document.head.appendChild(link);
 		}
 		return Promise.all([
@@ -834,7 +834,10 @@ return view.extend({
 			return self.refreshView(false);
 		}, 5);
 
-		return this.rootEl;
+		return E('div', { 'class': 'cbi-map' }, [
+			E('h2', {}, '网络行为审计'),
+			this.rootEl
+		]);
 	},
 
 	handleSaveApply: null,

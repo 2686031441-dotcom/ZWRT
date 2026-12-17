@@ -6,6 +6,7 @@
 #
 
 NETWORK_DEVICES_MENU:=Network Devices
+K618:=$(call kernel_patchver_ge,6.18)
 
 define KernelPackage/sis190
   SUBMENU:=$(NETWORK_DEVICES_MENU)
@@ -491,11 +492,24 @@ endef
 $(eval $(call KernelPackage,phy-marvell-10g))
 
 
+define KernelPackage/phy-package
+   SUBMENU:=$(NETWORK_DEVICES_MENU)
+   TITLE:=Ethernet PHY package helper
+   HIDDEN:=1
+   KCONFIG:=CONFIG_PHY_PACKAGE
+   DEPENDS:=+kmod-libphy
+   FILES:=$(if $(K618),$(LINUX_DIR)/drivers/net/phy/phy_package.ko)
+   AUTOLOAD:=$(if $(K618),$(call AutoLoad,17,phy_package,1))
+endef
+
+$(eval $(call KernelPackage,phy-package))
+
+
 define KernelPackage/phy-micrel
    SUBMENU:=$(NETWORK_DEVICES_MENU)
    TITLE:=Micrel PHYs
    KCONFIG:=CONFIG_MICREL_PHY
-   DEPENDS:=+kmod-libphy +kmod-ptp
+   DEPENDS:=+kmod-libphy +kmod-ptp $(if $(K618),+kmod-phy-package)
    FILES:=$(LINUX_DIR)/drivers/net/phy/micrel.ko
    AUTOLOAD:=$(call AutoLoad,18,micrel,1)
 endef
@@ -529,8 +543,8 @@ define KernelPackage/phy-rtl8261n
    TITLE:=Realtek RTL8261N NBASE-T PHY driver
    KCONFIG:=CONFIG_RTL8261N_PHY
    DEPENDS:=+kmod-libphy
-   FILES:=$(LINUX_DIR)/drivers/net/phy/rtl8261n/rtl8261n.ko
-   AUTOLOAD:=$(call AutoLoad,18,rtl8261n,1)
+   FILES:=$(if $(K618),,$(LINUX_DIR)/drivers/net/phy/rtl8261n/rtl8261n.ko)
+   AUTOLOAD:=$(if $(K618),,$(call AutoLoad,18,rtl8261n,1))
 endef
 
 define KernelPackage/phy-rtl8261n/description
