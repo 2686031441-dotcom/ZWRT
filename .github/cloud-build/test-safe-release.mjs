@@ -156,6 +156,8 @@ test('Publication job boundaries keep verification read only and daily build unc
   const wf = fs.readFileSync(new URL('../workflows/publish-sr1010-max.yml', import.meta.url), 'utf8');
   assert.match(wf, /workflow_run:/); assert.match(wf, /branches: \[next\]/);
   assert.match(wf, /cancel-in-progress: false/);
+  assert.match(wf, /workflow_run\.event == 'schedule'/);
+  assert.match(wf, /workflow_run\.head_commit\.message, '\[build-firmware\]'/);
   const [verify, publish] = wf.split('\n  publish:\n');
   assert.doesNotMatch(verify, /contents: write/);
   assert.match(publish, /needs: verify/); assert.match(publish, /contents: write/);
