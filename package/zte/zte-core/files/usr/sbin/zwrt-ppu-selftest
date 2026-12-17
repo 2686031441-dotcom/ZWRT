@@ -399,8 +399,12 @@ test_6_zfp_l2b_x2g5_mesh() {
 
 # 7. NPU-SQM (zfp-sqm @ PC 10800 lossless dynamic toggle + 727/732 USCH telemetry + split ELFs)
 test_7_zfp_sqm_userland() {
+	if [ -e /dev/zx279133-seddr ]; then
+		record_result "7.zfp-sqm-split-ELFs" "FAIL" "/dev/zx279133-seddr must not exist after SE-DDR decommission"
+		return
+	fi
 	_qdir=""
-	for _d in "$DBG/zx279133-qos" "$DBG/zx279133-sqm" "$DBG/zx279133-seddr"; do
+	for _d in "$DBG/zx279133-qos" "$DBG/zx279133-sqm"; do
 		[ -d "$_d" ] && _qdir="$_d" && break
 	done
 	if [ -e /usr/sbin/zte-client-limits ] && [ -L /usr/sbin/zte-client-limits ]; then

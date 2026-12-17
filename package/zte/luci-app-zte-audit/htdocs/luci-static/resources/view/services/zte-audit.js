@@ -702,11 +702,11 @@ return view.extend({
 				E('div', { 'class': 'zaudit-title-row' }, [
 					E('span', { 'class': 'zaudit-dot' + (running ? '' : ' off') }),
 					E('span', {}, running
-						? 'NPU 协同零轮询行为审计运行中 (首包提取 + ZCAM/SE-DDR 硬卸载)'
+						? 'NPU 协同零轮询行为审计运行中 (首包提取 + ZCAM/SE-HASH 硬卸载)'
 						: 'NPU 行为审计待机中 (内核 Static Key = NOP · 0 KiB 动态内存)')
 				]),
 				E('div', { 'class': 'zaudit-sub' }, running
-					? ('NPU 硬卸载流表: ZCAM ' + fmtNum(st.hw_zcam_flows) + ' 条 / SE-DDR ' + fmtNum(st.hw_ddr_flows) +
+					? ('NPU 硬卸载流表: ZCAM ' + fmtNum(st.hw_zcam_flows) + ' 条 / SE-HASH ' + fmtNum(st.hw_ddr_flows) +
 					   ' 条 · RFC 9001/9369 ARMv8-CE 双自检: ' + (st.selftest_ok ? '通过' : '未就绪') +
 					   ' · 会话聚合合并: ' + fmtNum(st.dedup_merged) + ' 次')
 					: '默认不注册任何 Netfilter 钩子，对吞吐量与现有功能零开销零干扰；点击右侧按钮可一键启用。')
