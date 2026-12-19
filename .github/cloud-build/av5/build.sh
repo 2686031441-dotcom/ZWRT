@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export LANG=C.UTF-8 LC_ALL=C
+control_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+source_dir="${RUNNER_TEMP:?}/zwrt-source"
+record_dir="${GITHUB_WORKSPACE:?}/build-record"
+mkdir -p "$record_dir"
+case "${1:-}" in
+environment|source|diagnostics)
+    # Reuse existing read-only/generic phases; never invoke the SR1010 sync script.
+    bash "$control_dir/../build.sh" "$1"
+    ;;
+configure)
+    cd "$source_dir"
+    ./scripts/feeds update -a 2>&1 | tee "$record_dir/feeds-update.log"
+    ./scripts/feeds install -a 2>&1 | tee "$record_dir/feeds-install.log"
+    node "$control_dir/build-config.mjs" verify-feeds
+    mkdir -p files/etc/config
+    cp "$record_dir/fwupdate.config" files/etc/config/fwupdate
+    cp "$record_dir/config.seed" .config
+    make defconfig 2>&1 | tee "$record_dir/defconfig.log"
+    cp .config "$record_dir/full.config"
+    ./scripts/diffconfig.sh > "$record_dir/diffconfig.txt"
+    node "$control_dir/build-config.mjs" verify-config
+    git diff --exit-code > "$record_dir/tracked-source.diff"
+    ;;
+download|compile)
+    cd "$source_dir"
+    revision=$(node -p 'JSON.parse(require("fs").readFileSync(process.env.GITHUB_WORKSPACE+"/build-record/selection.json","utf8")).revision')
+    jobs=$(node -p 'JSON.parse(require("fs").readFileSync(process.env.GITHUB_WORKSPACE+"/build-record/selection.json","utf8")).parallel_jobs')
+    # Upstream fwtool metadata uses REVISION; installed release uses VERSION_CODE.
+    # Keep both identical without editing any tracked upstream source files.
+    if [[ "$1" == download ]]; then
+        make download -j8 V=s REVISION="$revision" 2>&1 | tee "$record_dir/download.log"
+    else
+        make -j"$jobs" V=s REVISION="$revision" 2>&1 | tee "$record_dir/compile.log"
+    fi
+    ;;
+collect)
+    cd "$source_dir"
+    git diff --exit-code > "$record_dir/tracked-source.diff"
+    node "$control_dir/build-config.mjs" verify-images 2>&1 | tee "$record_dir/verify-images.log"
+    printf '### AV5 Lite outputs verified\n\nOffline validation only; no router was connected or flashed.\n' >> "$GITHUB_STEP_SUMMARY"
+    ;;
+*) echo 'Expected environment/source/configure/download/compile/collect/diagnostics.' >&2; exit 2 ;;
+esac

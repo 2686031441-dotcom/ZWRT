@@ -1,0 +1,126 @@
+name: Publish verified G7615AV5 Lite firmware
+
+on:
+  workflow_run:
+    workflows: ['Build G7615AV5 Lite - Official']
+    branches: [next]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'Successful AV5 next build run ID'
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: g7615av5-lite-safe-publication
+  cancel-in-progress: false
+
+env:
+  SOURCE_RUN_ID: ${{ inputs.run_id || github.event.workflow_run.id }}
+
+jobs:
+  verify:
+    name: Recheck exact AV5 artifacts with read-only permissions
+    if: >-
+      github.ref == 'refs/heads/next' &&
+      (github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == 'next' &&
+      github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    outputs:
+      candidate_available: ${{ steps.eligibility.outputs.candidate_available }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          sparse-checkout: |
+            .github/cloud-build
+            .github/workflows
+          persist-credentials: false
+      - name: Ignore paused validation-only runs
+        id: eligibility
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/cloud-build/av5/publish.mjs eligibility
+      - name: Run control and publication failure tests
+        if: steps.eligibility.outputs.candidate_available == 'true'
+        run: node --test .github/cloud-build/test-*.mjs .github/cloud-build/av5/test-*.mjs
+      - name: Recheck AV5 build provenance and images
+        if: steps.eligibility.outputs.candidate_available == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/cloud-build/av5/publish.mjs prepare
+      - name: Save verified publication candidate
+        if: steps.eligibility.outputs.candidate_available == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: av5-publication-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            firmware/
+            build-record/
+            av5-publication-run.json
+            av5-publication-verified.json
+          if-no-files-found: error
+          retention-days: 3
+
+  publish:
+    name: Publish AV5 and atomically advance its update manifest
+    needs: verify
+    if: needs.verify.outputs.candidate_available == 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          sparse-checkout: .github/cloud-build
+          persist-credentials: false
+      - name: Download the reverified candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            --name "av5-publication-candidate-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --dir .
+      - name: Preserve Star Latest and switch only the AV5 manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/cloud-build/av5/publish.mjs publish
+      - name: Save publication results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: av5-publication-result-${{ github.run_id }}-${{ github.run_attempt }}
+          path: av5-publication-*.json
+          retention-days: 14
+
+  cleanup:
+    name: Retire only old AV5 releases after channel-cache grace
+    needs: publish
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          sparse-checkout: .github/cloud-build
+          persist-credentials: false
+      - name: Wait for old channel caches then clean AV5-owned releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/cloud-build/av5/publish.mjs cleanup
+      - name: Save cleanup result
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: av5-cleanup-result-${{ github.run_id }}-${{ github.run_attempt }}
+          path: av5-cleanup-result.json
+          retention-days: 14

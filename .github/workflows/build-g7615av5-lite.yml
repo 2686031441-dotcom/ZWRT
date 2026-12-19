@@ -1,0 +1,145 @@
+name: Build G7615AV5 Lite - Official
+
+on:
+  schedule:
+    # 05:00 Asia/Shanghai. profile.schedule_enabled stays false until approved.
+    - cron: '0 21 * * *'
+  workflow_dispatch:
+    inputs:
+      confirm_build:
+        description: 'Explicitly authorize this AV5 firmware compilation'
+        type: boolean
+        required: true
+        default: false
+      initramfs:
+        description: 'Also produce an AV5 rescue initramfs'
+        type: boolean
+        default: true
+      parallel_jobs:
+        description: 'Build parallelism'
+        type: choice
+        options: ['4', '2', '1']
+        default: '4'
+      download_cache:
+        description: 'Reuse verified source downloads only'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: g7615av5-lite-official-${{ github.repository }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    name: Validate AV5 controls without compiling
+    if: github.ref == 'refs/heads/next'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 8
+    outputs:
+      allowed: ${{ steps.gate.outputs.allowed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          sparse-checkout: |
+            .github/cloud-build
+            .github/workflows
+          persist-credentials: false
+      - name: Check AV5 controls and existing Star regressions
+        run: |
+          for script in .github/cloud-build/*.sh .github/cloud-build/av5/*.sh; do bash -n "$script"; done
+          node --test .github/cloud-build/test-*.mjs .github/cloud-build/av5/test-*.mjs
+      - name: Require explicit first-build authorization
+        id: gate
+        env:
+          INPUTS_JSON: ${{ toJSON(inputs) }}
+        run: node .github/cloud-build/av5/build-config.mjs gate
+
+  freeze:
+    name: Freeze latest official next without pushing the shared branch
+    needs: check
+    if: needs.check.outputs.allowed == 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    outputs:
+      source_sha: ${{ steps.source.outputs.source_sha }}
+    steps:
+      - name: Read the current official next commit
+        id: source
+        run: |
+          source_sha=$(git ls-remote https://github.com/fxfall/ZWRT.git refs/heads/next | awk '{print $1}')
+          [[ "$source_sha" =~ ^[0-9a-f]{40}$ ]]
+          printf 'source_sha=%s\n' "$source_sha" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build official G7615AV5 Lite firmware
+    needs: [check, freeze]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 350
+    permissions:
+      contents: read
+    env:
+      SOURCE_SHA: ${{ needs.freeze.outputs.source_sha }}
+      RELEASE_TARGET: ${{ github.sha }}
+      INPUTS_JSON: ${{ toJSON(inputs) }}
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: .github/cloud-build
+          persist-credentials: false
+      - name: Install build dependencies on the disposable runner
+        run: bash .github/cloud-build/av5/build.sh environment
+      - name: Check out the frozen official source
+        run: bash .github/cloud-build/av5/build.sh source
+      - name: Generate AV5-only package, version and update-channel configuration
+        id: plan
+        run: node .github/cloud-build/av5/build-config.mjs plan
+      - name: Restore verified source downloads
+        if: steps.plan.outputs.download_cache == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/zwrt-source/dl
+          key: zwrt-dl-v1-${{ runner.os }}-${{ needs.freeze.outputs.source_sha }}
+          restore-keys: zwrt-dl-v1-${{ runner.os }}-
+          upload-chunk-size: 33554432
+      - name: Resolve pinned feeds and AV5 packages
+        run: bash .github/cloud-build/av5/build.sh configure
+      - name: Download and verify sources
+        run: bash .github/cloud-build/av5/build.sh download
+      - name: Compile AV5 firmware
+        run: bash .github/cloud-build/av5/build.sh compile
+      - name: Verify bare FIT, partitions, packages and embedded update URL
+        run: bash .github/cloud-build/av5/build.sh collect
+      - name: Prepare only verified AV5 artifacts
+        run: |
+          node .github/cloud-build/av5/build-config.mjs prepare-release
+          (cd firmware && sha256sum --check SHA256SUMS)
+      - name: Save diagnostics
+        if: always()
+        run: bash .github/cloud-build/av5/build.sh diagnostics
+      - name: Upload AV5 firmware
+        if: success()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: g7615av5-lite-official-${{ github.run_number }}-${{ github.run_attempt }}
+          path: firmware/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+      - name: Upload AV5 build records
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: g7615av5-lite-build-record-${{ github.run_number }}-${{ github.run_attempt }}
+          path: build-record/
+          if-no-files-found: warn
+          retention-days: 14
+          compression-level: 6
