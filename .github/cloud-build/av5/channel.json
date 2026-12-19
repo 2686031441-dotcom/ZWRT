@@ -1,0 +1,26 @@
+{
+  "id": 489168614,
+  "tag_name": "g7615av5-lite-next-50492337453-1",
+  "name": "G7615AV5 Lite + online update · r38909+1-18b484bb2e",
+  "html_url": "https://github.com/2686031441-dotcom/ZWRT/releases/tag/g7615av5-lite-next-50492337453-1",
+  "published_at": "2026-12-19T14:46:55Z",
+  "body": "<!-- g7615av5-lite-release-v1 -->\n# G7615AV5 Lite\n\nOfficial fxfall/ZWRT next: 18b484bb2ec1b400af708a9f6201edaf6560519f\nConfig revision: 1\nImage: g7615av5-lite-next-r38909+1-18b484bb2e.bin\nSHA256: ab2f37d591d2639c8789fd3071c13991a53e84839b5c0f7824c841c4e25caf12\nSelected additions: luci-app-fwupdate\nOffline image checks passed; device upgrade/boot has not been tested by this workflow.\nAutomatic checks only; installing firmware requires user confirmation.\nSource run: https://github.com/2686031441-dotcom/ZWRT/actions/runs/50492337453\n",
+  "assets": [
+    {
+      "name": "g7615av5-lite-next-r38909+1-18b484bb2e.bin",
+      "browser_download_url": "https://github.com/2686031441-dotcom/ZWRT/releases/download/g7615av5-lite-next-50492337453-1/g7615av5-lite-next-r38909%2B1-18b484bb2e.bin",
+      "size": 18944286,
+      "digest": "sha256:ab2f37d591d2639c8789fd3071c13991a53e84839b5c0f7824c841c4e25caf12"
+    }
+  ],
+  "av5": {
+    "device": "zte_g7615av5",
+    "repository": "2686031441-dotcom/ZWRT",
+    "revision": "r38909+1-18b484bb2e",
+    "source_commit": "18b484bb2ec1b400af708a9f6201edaf6560519f",
+    "config_revision": 1,
+    "config_digest": "d72cd3b9474963e5f98179a814eba07c0bf618a4604dba1ffa3e767e2374c9d8",
+    "sha256": "ab2f37d591d2639c8789fd3071c13991a53e84839b5c0f7824c841c4e25caf12",
+    "promoted_at": "2026-12-19T14:46:55.694Z"
+  }
+}
