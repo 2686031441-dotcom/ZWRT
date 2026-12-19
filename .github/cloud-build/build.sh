@@ -6,6 +6,27 @@ source_dir="${RUNNER_TEMP:?}/zwrt-source"
 record_dir="${GITHUB_WORKSPACE:?}/build-record"
 firmware_dir="$GITHUB_WORKSPACE/firmware"
 mkdir -p "$record_dir"
+cache_binary() {
+    if [[ -x "$source_dir/staging_dir/host/bin/ccache" ]]; then
+        printf '%s\n' "$source_dir/staging_dir/host/bin/ccache"
+    else
+        command -v ccache
+    fi
+}
+cache_environment() {
+    export CCACHE_DIR="$source_dir/.ccache"
+    export CCACHE_BASEDIR="$source_dir"
+    export CCACHE_COMPILERCHECK=content
+    export CCACHE_SLOPPINESS=
+    export CCACHE_MAXSIZE=2G
+}
+prepare_cache() {
+    cache_environment
+    mkdir -p "$CCACHE_DIR"
+    "$(cache_binary)" --max-size "$CCACHE_MAXSIZE"
+    "$(cache_binary)" --zero-stats
+    "$(cache_binary)" --show-config > "$record_dir/ccache-config.txt"
+}
 check_space() {
     df -h "$RUNNER_TEMP" | tee -a "$record_dir/disk-space.txt"
     available=$(df -Pk "$RUNNER_TEMP" | awk 'NR==2 {print $4}')
@@ -72,7 +93,33 @@ download)
 compile)
     cd "$source_dir"
     jobs=$(node -p 'JSON.parse(require("fs").readFileSync(process.env.GITHUB_WORKSPACE+"/build-record/selection.json","utf8")).parallel_jobs')
+    enabled=$(node -p 'JSON.parse(require("fs").readFileSync(process.env.GITHUB_WORKSPACE+"/build-record/selection.json","utf8")).ccache === true')
+    if [[ "$enabled" == true ]]; then prepare_cache; fi
     make -j"$jobs" V=s 2>&1 | tee "$record_dir/compile.log"
+    ;;
+ccache-prepare)
+    prepare_cache
+    ;;
+cache-stats)
+    cache_environment
+    if [[ ! -d "$CCACHE_DIR" ]]; then
+        printf 'ccache directory was not created before this job stopped.\n' > "$record_dir/ccache-stats.txt"
+    else
+        binary=$(cache_binary)
+        {
+            "$binary" --version
+            "$binary" --show-stats --verbose
+        } | tee "$record_dir/ccache-stats.txt"
+        "$binary" --print-stats > "$record_dir/ccache-counters.txt"
+        "$binary" --show-config > "$record_dir/ccache-config.txt"
+    fi
+    if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+        {
+            printf '### SR1010 ccache statistics\n\n\140\140\140text\n'
+            cat "$record_dir/ccache-stats.txt"
+            printf '\n\140\140\140\n'
+        } >> "$GITHUB_STEP_SUMMARY"
+    fi
     ;;
 collect)
     cd "$source_dir"
@@ -94,5 +141,5 @@ diagnostics)
         tar -czf "$record_dir/package-logs.tar.gz" -C "$source_dir" logs
     fi
     ;;
-*) echo 'Expected environment/source/configure/download/compile/collect/diagnostics.' >&2; exit 2 ;;
+*) echo 'Expected environment/source/configure/download/compile/ccache-prepare/cache-stats/collect/diagnostics.' >&2; exit 2 ;;
 esac

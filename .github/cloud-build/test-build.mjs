@@ -40,7 +40,7 @@ test('Scheduled and explicit push builds use the checked-in profile; manual sele
         GITHUB_REPOSITORY: '2686031441-dotcom/ZWRT', GITHUB_RUN_ID: '123',
       } });
       assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'build-record/selection.json'), 'utf8')), expected);
-      assert.equal(fs.readFileSync(output, 'utf8'), `download_cache=${expected.download_cache}\n`);
+      assert.equal(fs.readFileSync(output, 'utf8'), `download_cache=${expected.download_cache}\nccache=${expected.ccache}\n`);
       const provenance = JSON.parse(fs.readFileSync(path.join(dir, 'build-record/build-provenance.json'), 'utf8'));
       assert.equal(provenance.official_branch, 'next');
       assert.equal(provenance.synced_repository_commit, 'c'.repeat(40));

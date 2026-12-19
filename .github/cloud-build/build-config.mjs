@@ -67,17 +67,23 @@ export function makePlan(inputs) {
   const parallel_jobs = String(inputs.parallel_jobs ?? '4');
   check(['1', '2', '4'].includes(parallel_jobs), 'Parallel jobs must be 1, 2 or 4.');
   return { device: DEVICE, packages, initramfs: bool(inputs.initramfs, true), parallel_jobs,
-    download_cache: bool(inputs.download_cache, true), local_patches: false };
+    download_cache: bool(inputs.download_cache, true), ccache: bool(inputs.ccache, true), local_patches: false };
 }
 export function seedConfig(plan) {
   return ['CONFIG_TARGET_zte=y', 'CONFIG_TARGET_zte_zx279133=y', `CONFIG_TARGET_zte_zx279133_DEVICE_${DEVICE}=y`,
     ...(plan.initramfs ? ['CONFIG_TARGET_ROOTFS_INITRAMFS=y'] : ['# CONFIG_TARGET_ROOTFS_INITRAMFS is not set']),
+    ...(plan.ccache ? ['CONFIG_DEVEL=y', 'CONFIG_CCACHE=y', 'CONFIG_CCACHE_DIR=""'] : ['# CONFIG_CCACHE is not set']),
     ...plan.packages.map(p => `CONFIG_PACKAGE_${p}=y`), ''].join('\n');
 }
 export function verifyConfig(config, plan) {
   const lines = new Set(config.split(/\r?\n/));
   for (const line of ['CONFIG_TARGET_zte=y', 'CONFIG_TARGET_zte_zx279133=y', `CONFIG_TARGET_zte_zx279133_DEVICE_${DEVICE}=y`,
     ...[...REQUIRED, ...plan.packages].map(p => `CONFIG_PACKAGE_${p}=y`)]) check(lines.has(line), `Required selection did not resolve: ${line}`);
+  // Old verified records have no cache selection and remain publishable.
+  if (plan.ccache === true) {
+    for (const line of ['CONFIG_DEVEL=y', 'CONFIG_CCACHE=y', 'CONFIG_CCACHE_DIR=""'])
+      check(lines.has(line), 'Compiler cache selection did not resolve: ' + line);
+  } else if (plan.ccache === false) check(!lines.has('CONFIG_CCACHE=y'), 'Compiler cache was explicitly disabled.');
   const boards = [...lines].filter(s => /^CONFIG_TARGET_zte_zx279133_DEVICE_.*=y$/.test(s));
   check(boards.length === 1, 'Expected exactly one selected board.');
   check(lines.has('CONFIG_TARGET_ROOTFS_INITRAMFS=y') === plan.initramfs, 'Initramfs selection did not resolve as requested.');
@@ -152,7 +158,7 @@ function main(phase) {
     const updater = plan.packages.includes('luci-app-fwupdate')
       ? { repository: process.env.GITHUB_REPOSITORY, auto_check: true, auto_install: false } : null;
     if (updater) fs.writeFileSync(path.join(record, 'fwupdate.config'), updateDefaults(updater.repository));
-    if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `download_cache=${plan.download_cache}\n`);
+    if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `download_cache=${plan.download_cache}\nccache=${plan.ccache}\n`);
     writeJson(planFile, plan); fs.writeFileSync(path.join(record, 'config.seed'), seedConfig(plan));
     fs.writeFileSync(path.join(record, 'selected-packages.txt'), plan.packages.join('\n') + '\n');
     writeJson(path.join(record, 'build-provenance.json'), { started_at: new Date().toISOString(),
