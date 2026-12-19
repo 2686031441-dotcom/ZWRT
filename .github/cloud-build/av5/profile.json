@@ -53,5 +53,6 @@
   "cleanup_grace_seconds": 900,
   "initramfs": true,
   "parallel_jobs": "4",
-  "download_cache": true
+  "download_cache": true,
+  "ccache": true
 }

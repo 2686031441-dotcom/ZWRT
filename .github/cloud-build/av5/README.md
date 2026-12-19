@@ -50,8 +50,33 @@ the build record. This lets a deliberate package-only revision be detected witho
 inventing a new upstream SHA. Unchanged source/configuration skips publication;
 downgrades or changed packages without a higher config revision are rejected.
 
-Only the verified source-download cache is shared with Star. Each runner has its
-own configuration, toolchain, build directories and artifacts.
+The verified source-download cache is shared with Star. Compiler caching is also
+enabled by default for manual and scheduled AV5 builds, with an optional manual
+`ccache: false` opt-out. The seed selects BOTH `CONFIG_DEVEL` and `CONFIG_CCACHE`;
+the compiler uses the source-root `.ccache` directory and
+`CCACHE_COMPILERCHECK=content`. No sloppiness overrides are enabled. The cache has
+a 2 GiB limit, is restored only after source checkout, and statistics from the
+actual build compiler-cache binary are retained in the build record and summary.
+
+The shared compiler-cache restore prefix is
+`zwrt-ccache-v1-<runner.os>-zte-zx279133-`, with `<run-id>-<attempt>` appended for
+each new save. Star must use the same prefix and `.ccache` path to participate;
+merely installing ccache in its runner does not enable cross-device reuse. Both
+devices can then restore the most recent platform cache and add their results.
+ccache itself validates source, compiler contents and compile options; a cache
+match is not assumed just because the board platform is the same. Concurrent
+builds use distinct immutable save keys, so their results cannot overwrite each
+other; overlapping saves can have different incremental entries and affect hit
+rates. GitHub cache eviction can also remove old entries.
+
+Each runner retains its own configuration, toolchain, build directories and
+artifacts. No writable build directory or target image is shared across boards.
+
+The first real configuration check exposed the upstream dependency of VERSIONOPT
+on IMAGEOPT. The seed now enables both, disables version/revision additions to
+output filenames, and checks the resolved values before compilation. This keeps
+stable artifact names while retaining the explicit updater revision inside the
+installed release and firmware metadata.
 
 ## Independent updates in one repository
 

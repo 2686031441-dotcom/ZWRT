@@ -5,6 +5,20 @@ control_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 source_dir="${RUNNER_TEMP:?}/zwrt-source"
 record_dir="${GITHUB_WORKSPACE:?}/build-record"
 mkdir -p "$record_dir"
+cache_binary() {
+    if [[ -x "$source_dir/staging_dir/host/bin/ccache" ]]; then
+        printf '%s\n' "$source_dir/staging_dir/host/bin/ccache"
+    else
+        command -v ccache
+    fi
+}
+cache_environment() {
+    export CCACHE_DIR="$source_dir/.ccache"
+    export CCACHE_BASEDIR="$source_dir"
+    export CCACHE_COMPILERCHECK=content
+    export CCACHE_SLOPPINESS=
+    export CCACHE_MAXSIZE="${CCACHE_MAXSIZE:-2G}"
+}
 case "${1:-}" in
 environment|source|diagnostics)
     # Reuse existing read-only/generic phases; never invoke the SR1010 sync script.
@@ -33,7 +47,34 @@ download|compile)
     if [[ "$1" == download ]]; then
         make download -j8 V=s REVISION="$revision" 2>&1 | tee "$record_dir/download.log"
     else
+        enabled=$(node -p 'JSON.parse(require("fs").readFileSync(process.env.GITHUB_WORKSPACE+"/build-record/selection.json","utf8")).ccache === true')
+        if [[ "$enabled" == true ]]; then
+            cache_environment
+            mkdir -p "$CCACHE_DIR"
+            "$(cache_binary)" --max-size "$CCACHE_MAXSIZE"
+            "$(cache_binary)" --zero-stats
+        fi
         make -j"$jobs" V=s REVISION="$revision" 2>&1 | tee "$record_dir/compile.log"
+    fi
+    ;;
+cache-stats)
+    cache_environment
+    if [[ ! -d "$CCACHE_DIR" ]]; then
+        printf 'ccache directory was not created before this job stopped.\n' > "$record_dir/ccache-stats.txt"
+    else
+        binary=$(cache_binary)
+        {
+            "$binary" --version
+            "$binary" --show-stats --verbose
+        } | tee "$record_dir/ccache-stats.txt"
+        "$binary" --print-stats > "$record_dir/ccache-counters.txt"
+    fi
+    if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+        {
+            printf '### AV5 ccache statistics\n\n```text\n'
+            cat "$record_dir/ccache-stats.txt"
+            printf '\n```\n'
+        } >> "$GITHUB_STEP_SUMMARY"
     fi
     ;;
 collect)
@@ -42,5 +83,5 @@ collect)
     node "$control_dir/build-config.mjs" verify-images 2>&1 | tee "$record_dir/verify-images.log"
     printf '### AV5 Lite outputs verified\n\nOffline validation only; no router was connected or flashed.\n' >> "$GITHUB_STEP_SUMMARY"
     ;;
-*) echo 'Expected environment/source/configure/download/compile/collect/diagnostics.' >&2; exit 2 ;;
+*) echo 'Expected environment/source/configure/download/compile/cache-stats/collect/diagnostics.' >&2; exit 2 ;;
 esac

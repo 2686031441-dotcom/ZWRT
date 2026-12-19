@@ -24,6 +24,10 @@ on:
         description: 'Reuse verified source downloads only'
         type: boolean
         default: true
+      ccache:
+        description: 'Reuse compiler results shared by the ZTE platform'
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -89,6 +93,8 @@ jobs:
       RELEASE_TARGET: ${{ github.sha }}
       INPUTS_JSON: ${{ toJSON(inputs) }}
       DEBIAN_FRONTEND: noninteractive
+      CCACHE_COMPILERCHECK: content
+      CCACHE_MAXSIZE: 2G
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -110,6 +116,14 @@ jobs:
           key: zwrt-dl-v1-${{ runner.os }}-${{ needs.freeze.outputs.source_sha }}
           restore-keys: zwrt-dl-v1-${{ runner.os }}-
           upload-chunk-size: 33554432
+      - name: Restore shared ZTE compiler cache
+        if: steps.plan.outputs.ccache == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/zwrt-source/.ccache
+          key: zwrt-ccache-v1-${{ runner.os }}-zte-zx279133-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: zwrt-ccache-v1-${{ runner.os }}-zte-zx279133-
+          upload-chunk-size: 33554432
       - name: Resolve pinned feeds and AV5 packages
         run: bash .github/cloud-build/av5/build.sh configure
       - name: Download and verify sources
@@ -125,6 +139,9 @@ jobs:
       - name: Save diagnostics
         if: always()
         run: bash .github/cloud-build/av5/build.sh diagnostics
+      - name: Record actual compiler-cache statistics
+        if: always() && steps.plan.outputs.ccache == 'true'
+        run: bash .github/cloud-build/av5/build.sh cache-stats
       - name: Upload AV5 firmware
         if: success()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

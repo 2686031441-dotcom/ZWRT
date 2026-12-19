@@ -42,7 +42,7 @@ export function verifyLocal(root, repository, run) {
   const plan = load(firmware, 'selection.json'), update = load(firmware, 'update-manifest.json');
   for (const name of ['build-provenance.json', 'image-verification.json', 'selection.json', 'update-manifest.json'])
     check(isDeepStrictEqual(load(firmware, name), load(record, name)), 'Artifact/record mismatch: ' + name);
-  const expected = makePlan({ initramfs: plan.initramfs, parallel_jobs: plan.parallel_jobs, download_cache: plan.download_cache });
+  const expected = makePlan({ initramfs: plan.initramfs, parallel_jobs: plan.parallel_jobs, download_cache: plan.download_cache, ccache: plan.ccache });
   check(plan.device === DEVICE && plan.config_digest === expected.config_digest &&
     plan.config_revision === PROFILE.config_revision && isDeepStrictEqual(plan.packages, expected.packages), 'Wrong AV5 profile/packages.');
   check(provenance.official_repository === 'fxfall/ZWRT' && provenance.official_branch === 'next' &&

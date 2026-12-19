@@ -69,7 +69,8 @@ export function makePlan(inputs = {}, profile = PROFILE) {
   })).digest('hex');
   return { device: DEVICE, profile: profile.id, packages, config_revision: profile.config_revision, config_digest,
     initramfs: bool(inputs.initramfs, profile.initramfs), parallel_jobs,
-    download_cache: bool(inputs.download_cache, profile.download_cache), local_patches: false };
+    download_cache: bool(inputs.download_cache, profile.download_cache),
+    ccache: bool(inputs.ccache, profile.ccache ?? true), local_patches: false };
 }
 export function mayBuild(event, ref, inputs = {}, profile = PROFILE) {
   if (ref !== 'refs/heads/next') return false;
@@ -92,7 +93,9 @@ export function seedConfig(plan) {
   check(plan.revision && plan.config_digest, 'Versioned plan is required.');
   return ['CONFIG_TARGET_zte=y', 'CONFIG_TARGET_zte_zx279133=y', `CONFIG_TARGET_zte_zx279133_DEVICE_${DEVICE}=y`,
     ...(plan.initramfs ? ['CONFIG_TARGET_ROOTFS_INITRAMFS=y'] : ['# CONFIG_TARGET_ROOTFS_INITRAMFS is not set']),
-    'CONFIG_VERSIONOPT=y', `CONFIG_VERSION_CODE="${plan.revision}"`,
+    'CONFIG_IMAGEOPT=y', 'CONFIG_VERSIONOPT=y', `CONFIG_VERSION_CODE="${plan.revision}"`,
+    '# CONFIG_VERSION_FILENAMES is not set', '# CONFIG_VERSION_CODE_FILENAMES is not set',
+    ...(plan.ccache ? ['CONFIG_DEVEL=y', 'CONFIG_CCACHE=y', 'CONFIG_CCACHE_DIR=""'] : ['# CONFIG_CCACHE is not set']),
     ...plan.packages.map(p => `CONFIG_PACKAGE_${p}=y`), ''].join('\n');
 }
 export function verifyConfig(config, plan) {
@@ -103,6 +106,10 @@ export function verifyConfig(config, plan) {
   check(boards.length === 1, 'Expected exactly one selected board.');
   check(lines.has('CONFIG_TARGET_ROOTFS_INITRAMFS=y') === plan.initramfs, 'Initramfs selection did not resolve as requested.');
   check(lines.has(`CONFIG_VERSION_CODE="${plan.revision}"`), 'AV5 version code did not resolve.');
+  check(lines.has('CONFIG_IMAGEOPT=y') && lines.has('CONFIG_VERSIONOPT=y'), 'AV5 version options lost their IMAGEOPT dependency.');
+  check(!lines.has('CONFIG_VERSION_FILENAMES=y') && !lines.has('CONFIG_VERSION_CODE_FILENAMES=y'), 'Unexpected version-dependent output names.');
+  check(lines.has('CONFIG_CCACHE=y') === plan.ccache && (!plan.ccache || lines.has('CONFIG_DEVEL=y')), 'AV5 ccache/DEVEL selection did not resolve.');
+  check(!plan.ccache || lines.has('CONFIG_CCACHE_DIR=""'), 'AV5 compiler cache must use the shared source-root cache path.');
   check(!PROFILE.forbidden_packages.some(p => lines.has(`CONFIG_PACKAGE_${p}=y`)), 'Unexpected Full-edition package.');
 }
 export function feedLocks(text) {
@@ -184,7 +191,7 @@ function main(phase) {
       auto_check: true, auto_install: false };
     fs.writeFileSync(path.join(record, 'fwupdate.config'), updateDefaults(updater.repository));
     fs.copyFileSync(new URL('./profile.json', import.meta.url), path.join(record, 'device-profile.json'));
-    if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `download_cache=${plan.download_cache}\n`);
+    if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `download_cache=${plan.download_cache}\nccache=${plan.ccache}\n`);
     writeJson(planFile, plan); fs.writeFileSync(path.join(record, 'config.seed'), seedConfig(plan));
     fs.writeFileSync(path.join(record, 'selected-packages.txt'), plan.packages.join('\n') + '\n');
     writeJson(path.join(record, 'build-provenance.json'), { started_at: new Date().toISOString(),
@@ -192,6 +199,7 @@ function main(phase) {
       trigger_event: process.env.GITHUB_EVENT_NAME, source_sync_mode: 'runner-only; no shared-branch push',
       synced_repository_commit: process.env.RELEASE_TARGET, firmware_update: updater,
       workflow_commit: process.env.GITHUB_SHA, run_url: `https://github.com/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`,
+      build_cache: { enabled: plan.ccache, shared_platform: 'zte/zx279133', compiler_check: 'content', max_size: '2G' },
       selection: plan });
     console.log(JSON.stringify(plan)); return;
   }

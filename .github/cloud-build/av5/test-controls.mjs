@@ -41,6 +41,38 @@ test('installed and metadata revisions preserve source count and an explicit con
   assert.match(seedConfig(plan()), /CONFIG_VERSION_CODE="r39000\+1-/);
 });
 
+test('version configuration retains IMAGEOPT and stable filenames after defconfig', () => {
+  const p = plan(), c = fullConfig(p);
+  assert.match(seedConfig(p), /^CONFIG_IMAGEOPT=y$/m);
+  assert.match(seedConfig(p), /^# CONFIG_VERSION_FILENAMES is not set$/m);
+  assert.match(seedConfig(p), /^# CONFIG_VERSION_CODE_FILENAMES is not set$/m);
+  assert.throws(() => verifyConfig(c.replace('CONFIG_IMAGEOPT=y', '# CONFIG_IMAGEOPT is not set'), p), /IMAGEOPT dependency/);
+  assert.throws(() => verifyConfig(c + 'CONFIG_VERSION_CODE_FILENAMES=y\n', p), /output names/);
+});
+
+test('compiler caching is enabled for scheduled and manual builds, with an explicit opt-out', () => {
+  const p = plan(), c = fullConfig(p);
+  assert.equal(p.ccache, true);
+  assert.match(seedConfig(p), /^CONFIG_DEVEL=y$/m);
+  assert.match(seedConfig(p), /^CONFIG_CCACHE=y$/m);
+  assert.throws(() => verifyConfig(c.replace('CONFIG_DEVEL=y', ''), p), /ccache\/DEVEL/);
+  assert.throws(() => verifyConfig(c.replace('CONFIG_CCACHE_DIR=""', 'CONFIG_CCACHE_DIR="/elsewhere"'), p), /cache path/);
+  const disabled = { ...makePlan({ ccache: false }), revision: p.revision };
+  assert.equal(disabled.ccache, false);
+  verifyConfig(fullConfig(disabled), disabled);
+  assert.equal(makePlan().config_digest, makePlan({ ccache: false }).config_digest);
+});
+
+test('cache keys share the ZTE platform and get a fresh save key for every run', () => {
+  const workflow = fs.readFileSync(new URL('../../workflows/build-g7615av5-lite.yml', import.meta.url), 'utf8');
+  assert.match(workflow, /CCACHE_COMPILERCHECK: content/);
+  assert.match(workflow, /CCACHE_MAXSIZE: 2G/);
+  assert.match(workflow, /key: zwrt-ccache-v1-\$\{\{ runner.os \}\}-zte-zx279133-\$\{\{ github.run_id \}\}-\$\{\{ github.run_attempt \}\}/);
+  assert.match(workflow, /restore-keys: zwrt-ccache-v1-\$\{\{ runner.os \}\}-zte-zx279133-/);
+  assert.ok(workflow.indexOf('Restore shared ZTE compiler cache') > workflow.indexOf('Check out the frozen official source'));
+  assert.match(workflow, /Record actual compiler-cache statistics/);
+});
+
 test('AV5 checks use its own release-shaped manifest and only request user-confirmed installations', () => {
   const url = channelUrl(repo), config = updateDefaults(repo);
   assert.equal(url, `https://raw.githubusercontent.com/${repo}/next/.github/cloud-build/av5/channel.json`);
