@@ -1,0 +1,19 @@
+{
+  "requested_on": "2026-12-19",
+  "purpose": "User-requested official next sync, SR1010 MAX cloud build and verified release",
+  "observed_official_commit": "0f8fe738674b65c1544e6c09c7322e60adbb2692",
+  "selection": {
+    "prism": true,
+    "mwan3": false,
+    "upnp": false,
+    "iptv": false,
+    "fwupdate": true,
+    "lxc": false,
+    "extra_packages": "",
+    "initramfs": true,
+    "parallel_jobs": "4",
+    "download_cache": true
+  },
+  "local_runtime_patches": false,
+  "device_flash": "User confirms through router updater after compatibility review"
+}
