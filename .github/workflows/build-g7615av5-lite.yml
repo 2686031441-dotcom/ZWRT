@@ -2,7 +2,7 @@ name: Build G7615AV5 Lite - Official
 
 on:
   schedule:
-    # 05:00 Asia/Shanghai. profile.schedule_enabled stays false until approved.
+    # 05:00 Asia/Shanghai; the AV5 profile enables daily firmware builds.
     - cron: '0 21 * * *'
   workflow_dispatch:
     inputs:

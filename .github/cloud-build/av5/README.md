@@ -4,18 +4,19 @@ This extends the existing `2686031441-dotcom/ZWRT` repository. Both boards use
 official `fxfall/ZWRT` `next`, with separate device configurations, builds,
 release ownership and update checks. All existing SR1010 Max files are preserved.
 
-## Current state: compilation paused
+## Current state: daily builds enabled
 
-`profile.json` has `schedule_enabled: false`. The AV5 workflow records the intended
-05:00 Asia/Shanghai schedule (`0 21 * * *` UTC), but scheduled runs only validate
-controls while this flag is false. No firmware compilation or release is started
-by installing these files. There is no AV5 push-triggered build.
+`profile.json` has `schedule_enabled: true`. AV5 builds are scheduled for
+05:00 Asia/Shanghai (`0 21 * * *` UTC). GitHub may start scheduled runs later
+than the requested time. Each scheduled run validates the controls, freezes the
+latest official `next` commit, builds the Lite image and verifies its contents.
+Successful verified builds enter the independent AV5 publication workflow;
+unchanged source/configuration skips duplicate publication.
 
-Wait for the user's later explicit request after the current Star build finishes.
-Then a manual AV5 run requires `confirm_build: true`. The schedule can subsequently
-be enabled by setting `schedule_enabled: true`; enabling the schedule does not
-change the configuration revision or firmware package selection. Do not dispatch a
-build, change a device or install firmware as part of control deployment.
+Manual AV5 runs still require `confirm_build: true`. There is no AV5 push-triggered
+build. Enabling this schedule does not change the configuration revision, firmware
+package selection, update channel, or any running device. Deploying these controls
+does not immediately dispatch a build or install firmware.
 
 The existing Star 03:00 schedule, optional packages, source synchronization,
 publication workflow and global GitHub Latest are unchanged.
@@ -95,9 +96,13 @@ its GitHub download URL and SHA256 digest. It never lists Star images or the
 rescue initramfs. The automatic option only checks for updates; installing a
 firmware update still requires the user's confirmation in LuCI.
 
-The currently installed original Lite firmware has no update plugin. Installing
-the first new image with the plugin is a separate, later manual device operation.
-Deploying workflow files does not add the plugin to a running device.
+A device running an older image without the update plugin first needs a manual
+installation of an image containing it. The AV5 checked after the user's first
+installation runs `r38909+1-18b484bb2e`; its real update check successfully read
+this AV5 channel and reported `current` through a temporary computer connection.
+That connection was closed after the test. Future automatic checks require working
+Internet access from the device. Deploying workflow files does not provide that
+access or install firmware on a running device.
 
 ## Publication and retirement
 

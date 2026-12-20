@@ -7,7 +7,7 @@
   "upstream_repository": "fxfall/ZWRT",
   "upstream_branch": "next",
   "config_revision": 1,
-  "schedule_enabled": false,
+  "schedule_enabled": true,
   "schedule_utc": "0 21 * * *",
   "schedule_timezone": "Asia/Shanghai",
   "schedule_local": "05:00",
