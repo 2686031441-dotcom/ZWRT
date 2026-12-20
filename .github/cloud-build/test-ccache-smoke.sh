@@ -8,7 +8,7 @@ export RUNNER_TEMP="$case_root/av5"
 export GITHUB_STEP_SUMMARY="$case_root/summary.md"
 export CCACHE_DIR="$RUNNER_TEMP/zwrt-source/.ccache"
 export CCACHE_BASEDIR="$RUNNER_TEMP/zwrt-source"
-export CCACHE_COMPILERCHECK=content CCACHE_SLOPPINESS= CCACHE_MAXSIZE=2G
+export CCACHE_COMPILERCHECK=content CCACHE_SLOPPINESS= CCACHE_MAXSIZE=15G
 real_cc=$(command -v gcc)
 cache=$(command -v ccache)
 mkdir -p "$GITHUB_WORKSPACE/build-record" "$RUNNER_TEMP/zwrt-source/tools"

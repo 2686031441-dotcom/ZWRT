@@ -32,7 +32,7 @@
 
 ## 编译缓存
 
-每日和手动构建默认启用 ccache，同时选择 `CONFIG_DEVEL=y`、`CONFIG_CCACHE=y`，并在 defconfig 后核验。与 AV5 共用 `zwrt-ccache-v1-<runner.os>-zte-zx279133-` 恢复前缀、源码根目录 `.ccache` 和 2 GiB 容量；每次保存追加 run ID 与 attempt，以保存本轮新增内容。恢复在源码检出之后执行。
+每日和手动构建默认启用 ccache，同时选择 `CONFIG_DEVEL=y`、`CONFIG_CCACHE=y`，并在 defconfig 后核验。与 AV5 共用 `zwrt-ccache-v1-<runner.os>-zte-zx279133-` 恢复前缀、源码根目录 `.ccache` 和 15 GB 容量；每次保存追加 run ID 与 attempt，以保存本轮新增内容。恢复在源码检出之后执行。
 
 采用 `CCACHE_COMPILERCHECK=content` 和空的 `CCACHE_SLOPPINESS`；不放宽时间宏等检查，也不为缓存开启 all_kmods。相同编译器内容、源码和选项才可能复用；机型配置、头文件、编译器或选项不同的部分会重新编译。共享缓存不等于共享工具链、build_dir 或成品固件，两个机型继续独立配置、核验和发布。
 

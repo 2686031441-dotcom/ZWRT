@@ -43,7 +43,10 @@ test('Both device workflows restore the same platform cache after source checkou
   const shell=fs.readFileSync(new URL('./build.sh',import.meta.url),'utf8');
   assert.match(shell,/CCACHE_COMPILERCHECK=content/);
   assert.match(shell,/export CCACHE_SLOPPINESS=\n/);
-  assert.match(shell,/export CCACHE_MAXSIZE=2G/);
+  assert.match(shell,/export CCACHE_MAXSIZE=15G/);
+  assert.match(av5,/CCACHE_MAXSIZE: 15G/);
+  const av5Shell=fs.readFileSync(new URL('./av5/build.sh',import.meta.url),'utf8');
+  assert.ok(av5Shell.includes('CCACHE_MAXSIZE:-15G'));
   assert.doesNotMatch(shell,/CCACHE_SLOPPINESS=[^\n]+/);
   assert.doesNotMatch(star,/all_kmods/);
 });

@@ -66,7 +66,7 @@ test('compiler caching is enabled for scheduled and manual builds, with an expli
 test('cache keys share the ZTE platform and get a fresh save key for every run', () => {
   const workflow = fs.readFileSync(new URL('../../workflows/build-g7615av5-lite.yml', import.meta.url), 'utf8');
   assert.match(workflow, /CCACHE_COMPILERCHECK: content/);
-  assert.match(workflow, /CCACHE_MAXSIZE: 2G/);
+  assert.match(workflow, /CCACHE_MAXSIZE: 15G/);
   assert.match(workflow, /key: zwrt-ccache-v1-\$\{\{ runner.os \}\}-zte-zx279133-\$\{\{ github.run_id \}\}-\$\{\{ github.run_attempt \}\}/);
   assert.match(workflow, /restore-keys: zwrt-ccache-v1-\$\{\{ runner.os \}\}-zte-zx279133-/);
   assert.ok(workflow.indexOf('Restore shared ZTE compiler cache') > workflow.indexOf('Check out the frozen official source'));

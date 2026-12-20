@@ -55,7 +55,7 @@ enabled by default for manual and scheduled AV5 builds, with an optional manual
 `ccache: false` opt-out. The seed selects BOTH `CONFIG_DEVEL` and `CONFIG_CCACHE`;
 the compiler uses the source-root `.ccache` directory and
 `CCACHE_COMPILERCHECK=content`. No sloppiness overrides are enabled. The cache has
-a 2 GiB limit, is restored only after source checkout, and statistics from the
+a 15 GB growth limit (not preallocated), is restored only after source checkout, and statistics from the
 actual build compiler-cache binary are retained in the build record and summary.
 
 The shared compiler-cache restore prefix is
@@ -139,3 +139,8 @@ These tests use fixtures and mocked GitHub requests. They do not compile firmwar
 upload releases, modify network adapters or connect to any router. Before changing
 the default branch, also compare all existing Star control files with the saved
 baseline; additions alone must not alter their blob hashes.
+
+The local 15G compiler-cache limit does not change the repository's GitHub cache
+storage quota. GitHub stores separate compressed snapshots and can evict old ones
+when the repository quota is reached; restoring a large cache also adds transfer
+and extraction time. This limit is shared by both device build entry points.

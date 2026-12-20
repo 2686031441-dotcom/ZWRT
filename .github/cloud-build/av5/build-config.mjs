@@ -199,7 +199,7 @@ function main(phase) {
       trigger_event: process.env.GITHUB_EVENT_NAME, source_sync_mode: 'runner-only; no shared-branch push',
       synced_repository_commit: process.env.RELEASE_TARGET, firmware_update: updater,
       workflow_commit: process.env.GITHUB_SHA, run_url: `https://github.com/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`,
-      build_cache: { enabled: plan.ccache, shared_platform: 'zte/zx279133', compiler_check: 'content', max_size: '2G' },
+      build_cache: { enabled: plan.ccache, shared_platform: 'zte/zx279133', compiler_check: 'content', max_size: '15G' },
       selection: plan });
     console.log(JSON.stringify(plan)); return;
   }
