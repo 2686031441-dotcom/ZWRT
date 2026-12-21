@@ -42,9 +42,11 @@ test('Real SquashFS extraction reads AV5 image APK database without consulting t
   try {
     const input = path.join(dir,'input'), source=path.join(dir,'source'), bin=path.join(source,'staging_dir/host/bin');
     fs.mkdirSync(path.join(input,'lib/apk/db'),{recursive:true}); fs.mkdirSync(bin,{recursive:true});
+    fs.mkdirSync(path.join(input,'etc/apk'),{recursive:true});
+    fs.writeFileSync(path.join(input,'etc/apk/world'),'kernel\n');
     fs.writeFileSync(path.join(input,'lib/apk/db/fixture'),'kernel 7.3.9-r1\nluci-app-zmesh 1\nluci-app-fwupdate 2\n');
     fs.writeFileSync(path.join(source,'global.manifest'),'kernel - 7.3.9-r1\nnpu-qos - 1\n');
-    const apk='#!/bin/sh\nset -eu\n[ "$1" = "--root" ]\nroot="$2"\nshift 2\n[ "$1" = "--keys-dir" ]\n[ "$3" = "--no-logfile" ]\n[ "$4" = "--no-network" ]\n[ "$5" = "--repositories-file" ]\n[ "$6" = "/dev/null" ]\ncat "$root/lib/apk/db/fixture"\n';
+    const apk='#!/bin/sh\nset -eu\n[ "$1" = "--root" ]\nroot="$2"\nshift 2\n[ "$1" = "--keys-dir" ]\n[ "$3" = "--no-logfile" ]\n[ "$4" = "--no-network" ]\n[ "$5" = "--repositories-file" ]\n[ "$6" = "/dev/null" ]\n[ "$(cat "$root/etc/apk/world")" = kernel ]\ncat "$root/lib/apk/db/fixture"\n';
     fs.writeFileSync(path.join(bin,'apk'),apk,{mode:0o755});
     const squash=path.join(dir,'root.squashfs');
     execFileSync('mksquashfs',[input,squash,'-noappend','-processors','1','-quiet']);
@@ -56,6 +58,10 @@ test('Real SquashFS extraction reads AV5 image APK database without consulting t
     const extracted=imagePackageManifest(image,source);
     assert.equal(extracted.manifest,manifest);
     verifyImageManifestEvidence(extracted.evidence,{name:'av5.bin',sha256:crypto.createHash('sha256').update(fs.readFileSync(image)).digest('hex')},manifest);
+    fs.unlinkSync(path.join(input,'etc/apk/world'));
+    const noWorld = path.join(dir,'no-world.squashfs');
+    execFileSync('mksquashfs',[input,noWorld,'-noappend','-processors','1','-quiet']);
+    assert.throws(()=>manifestFromSquashfs(fs.readFileSync(noWorld),source), /APK world file is missing/);
     fs.rmSync(path.join(input,'lib/apk'),{recursive:true,force:true});
     const missing=path.join(dir,'missing.squashfs');
     execFileSync('mksquashfs',[input,missing,'-noappend','-processors','1','-quiet']);

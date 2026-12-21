@@ -62,8 +62,8 @@ test('collection, embedded channel/revision, updater preparation and independent
     fs.writeFileSync(path.join(bin, 'fwtool'), '#!/bin/sh\nset -eu\ncp "$GITHUB_WORKSPACE/fixture.json" "$2"\n', { mode: 0o755 });
     // Filesystem and APK reads are boundary doubles for the compact byte fixture.
     // A separate regression extracts a real SquashFS package database.
-    fs.writeFileSync(path.join(mocks, 'unsquashfs'), '#!/bin/sh\nset -eu\nif [ "$1" = "-ll" ]; then cat "$GITHUB_WORKSPACE/embedded-files"; exit; fi\nif [ "$1" = "-no-progress" ]; then\n[ "$4" = "-d" ]\nmkdir -p "$5/lib/apk/db"\ncp "$GITHUB_WORKSPACE/fixture-apk-manifest" "$5/lib/apk/db/fixture"\nexit\nfi\ncase "$3" in\netc/config/fwupdate) cat "$GITHUB_WORKSPACE/embedded-updater";;\netc/openwrt_release) cat "$GITHUB_WORKSPACE/embedded-release";;\n*) exit 2;;\nesac\n', { mode: 0o755 });
-    fs.writeFileSync(path.join(bin, 'apk'), '#!/bin/sh\nset -eu\n[ "$1" = "--root" ]\ncat "$2/lib/apk/db/fixture"\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(mocks, 'unsquashfs'), '#!/bin/sh\nset -eu\nif [ "$1" = "-ll" ]; then cat "$GITHUB_WORKSPACE/embedded-files"; exit; fi\nif [ "$1" = "-no-progress" ]; then\n[ "$4" = "-d" ]\n[ "$7" = lib/apk ]\n[ "$8" = etc/apk/world ]\nmkdir -p "$5/lib/apk/db" "$5/etc/apk"\nprintf "kernel\\n" > "$5/etc/apk/world"\ncp "$GITHUB_WORKSPACE/fixture-apk-manifest" "$5/lib/apk/db/fixture"\nexit\nfi\ncase "$3" in\netc/config/fwupdate) cat "$GITHUB_WORKSPACE/embedded-updater";;\netc/openwrt_release) cat "$GITHUB_WORKSPACE/embedded-release";;\n*) exit 2;;\nesac\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(bin, 'apk'), '#!/bin/sh\nset -eu\n[ "$1" = "--root" ]\n[ -f "$2/etc/apk/world" ]\ncat "$2/lib/apk/db/fixture"\n', { mode: 0o755 });
     fs.writeFileSync(path.join(dir, 'embedded-files'), REQUIRED_FEATURE_FILES.map(n => '-rwxr-xr-x root/root 100 2026-12-21 00:00 squashfs-root/' + n).join('\n') + '\n');
     fs.writeFileSync(path.join(dir, 'embedded-updater'), updateDefaults(repo));
     fs.writeFileSync(path.join(dir, 'embedded-release'), "DISTRIB_REVISION='" + p.revision + "'\n");

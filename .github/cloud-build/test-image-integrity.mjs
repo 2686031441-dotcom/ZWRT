@@ -186,8 +186,8 @@ test('Run #8 naming regression: collect -> verify -> prepare-release, with no ne
     // root.orig, including removed packages, so renaming it would be incorrect.
     fs.writeFileSync(path.join(target, 'zwrt-zte-zx279133.manifest'), manifest + '\nnpu-qos - 1');
     fs.writeFileSync(path.join(dir, 'fixture-apk-manifest'), manifest.replaceAll(' - ', ' '));
-    fs.writeFileSync(path.join(bin, 'unsquashfs'), '#!/bin/sh\nset -eu\n[ "$1" = "-no-progress" ]\n[ "$4" = "-d" ]\nmkdir -p "$5/lib/apk/db"\ncp "$GITHUB_WORKSPACE/fixture-apk-manifest" "$5/lib/apk/db/fixture"\n', {mode:0o755});
-    fs.writeFileSync(path.join(bin, 'apk'), '#!/bin/sh\nset -eu\n[ "$1" = "--root" ]\ncat "$2/lib/apk/db/fixture"\n', {mode:0o755});
+    fs.writeFileSync(path.join(bin, 'unsquashfs'), '#!/bin/sh\nset -eu\n[ "$1" = "-no-progress" ]\n[ "$4" = "-d" ]\n[ "$7" = lib/apk ]\n[ "$8" = etc/apk/world ]\nmkdir -p "$5/lib/apk/db" "$5/etc/apk"\nprintf "kernel\\n" > "$5/etc/apk/world"\ncp "$GITHUB_WORKSPACE/fixture-apk-manifest" "$5/lib/apk/db/fixture"\n', {mode:0o755});
+    fs.writeFileSync(path.join(bin, 'apk'), '#!/bin/sh\nset -eu\n[ "$1" = "--root" ]\n[ -f "$2/etc/apk/world" ]\ncat "$2/lib/apk/db/fixture"\n', {mode:0o755});
     env.PATH = bin + path.delimiter + env.PATH;
     const config = fs.readFileSync(path.join(record, 'config.seed'), 'utf8') + 'CONFIG_ARCH="aarch64"\nCONFIG_CPU_TYPE="cortex-a53"\n' +
       packages.map(p => 'CONFIG_PACKAGE_' + p + '=y').join('\n');

@@ -26,12 +26,14 @@ export function manifestFromSquashfs(bytes, source) {
   try {
     const squash = path.join(temporary, 'root.squashfs'), root = path.join(temporary, 'root');
     fs.writeFileSync(squash, bytes);
-    // Read only the embedded package database. Never use root.orig, whose
-    // global package set differs from the device's final rootfs exclusions.
-    execFileSync('unsquashfs', ['-no-progress', '-processors', '1', '-d', root, squash, 'lib/apk'], {
+    // APK 3 reads the installed database and etc/apk/world even for list.
+    // Extract both from this image; root.orig can include excluded packages.
+    execFileSync('unsquashfs', ['-no-progress', '-processors', '1', '-d', root, squash, 'lib/apk', 'etc/apk/world'], {
       stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 4 * 1024 * 1024,
     });
     check(fs.existsSync(path.join(root, 'lib/apk/db')), 'Final image APK database is missing.');
+    check(fs.lstatSync(path.join(root, 'etc/apk/world'), { throwIfNoEntry: false })?.isFile(),
+      'Final image APK world file is missing or not a regular file.');
     const output = execFileSync(path.join(source, 'staging_dir/host/bin/apk'),
       ['--root', root, '--keys-dir', source, '--no-logfile', '--no-network',
         '--repositories-file', '/dev/null', 'list', '--quiet', '--manifest'],
