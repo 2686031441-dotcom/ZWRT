@@ -4,7 +4,7 @@
 
 **简体中文** | [English](README.en.md)
 
-基于 [ImmortalWrt](https://github.com/immortalwrt/immortalwrt) `openwrt-25.12`（Linux `7.3.9`）的中兴 **ZX279133 / ZX279132 / ZX279131** 路由器与 10G 光猫开源固件。
+基于 [ImmortalWrt](https://github.com/immortalwrt/immortalwrt) `openwrt-25.12`（Linux `7.3.10`）的中兴 **ZX279133 / ZX279132 / ZX279131** 路由器与 10G 光猫开源固件。
 
 本项目旨在用全套开源驱动替代原厂老旧内核与闭源模块，在保持标准 OpenWrt / ImmortalWrt 使用习惯和软件生态的同时，完整发挥中兴自研芯片的 NPU 硬件转发、万兆光口接入与无线硬件加速能力。
 

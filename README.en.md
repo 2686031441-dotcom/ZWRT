@@ -4,7 +4,7 @@
 
 [简体中文](README.md) | **English**
 
-Open-source [ImmortalWrt](https://github.com/immortalwrt/immortalwrt) (`openwrt-25.12`, Linux `7.3.9`) firmware for ZTE **ZX279133 / ZX279132 / ZX279131** routers and 10G PON optical gateways.
+Open-source [ImmortalWrt](https://github.com/immortalwrt/immortalwrt) (`openwrt-25.12`, Linux `7.3.10`) firmware for ZTE **ZX279133 / ZX279132 / ZX279131** routers and 10G PON optical gateways.
 
 ZWRT replaces vendor legacy kernels and closed-source binary modules with a clean, fully open-source software stack — giving you standard OpenWrt configuration and package compatibility while keeping full NPU hardware packet acceleration, native 10G fiber access, and hardware-offloaded Wi-Fi.
 
