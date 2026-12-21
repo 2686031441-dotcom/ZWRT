@@ -1,9 +1,6 @@
-name: Build G7615AV5 Lite - Official
+name: Build isolated G7615AV5 Lite APK reader validation (no publish)
 
 on:
-  schedule:
-    # 05:00 Asia/Shanghai; the AV5 profile enables daily firmware builds.
-    - cron: '0 21 * * *'
   workflow_dispatch:
     inputs:
       confirm_build:
@@ -33,7 +30,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: g7615av5-lite-official-${{ github.repository }}
+  group: g7615av5-lite-isolated-apk-world-${{ github.repository }}
   cancel-in-progress: false
 
 defaults:
@@ -43,7 +40,7 @@ defaults:
 jobs:
   check:
     name: Validate AV5 controls without compiling
-    if: github.ref == 'refs/heads/next'
+    if: github.repository_id == '1483468140' && github.ref == 'refs/heads/verify/full-apk-world-20261222' && github.event_name == 'workflow_dispatch' && github.run_attempt == '1'
     runs-on: ubuntu-22.04
     timeout-minutes: 8
     outputs:
@@ -51,6 +48,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: c33f8b9f7a53d84df224af40283f4d7c1d7fab16
           sparse-checkout: |
             .github/cloud-build
             .github/workflows
@@ -66,7 +64,7 @@ jobs:
         run: node .github/cloud-build/av5/build-config.mjs gate
 
   freeze:
-    name: Freeze latest official next without pushing the shared branch
+    name: Freeze original official failure source without pushing any branch
     needs: check
     if: needs.check.outputs.allowed == 'true'
     runs-on: ubuntu-22.04
@@ -74,10 +72,10 @@ jobs:
     outputs:
       source_sha: ${{ steps.source.outputs.source_sha }}
     steps:
-      - name: Read the current official next commit
+      - name: Use the exact original failed source
         id: source
         run: |
-          source_sha=$(git ls-remote https://github.com/fxfall/ZWRT.git refs/heads/next | awk '{print $1}')
+          source_sha=44bd6145ddebf6e445fcff20ab23efc170bd88e0
           [[ "$source_sha" =~ ^[0-9a-f]{40}$ ]]
           printf 'source_sha=%s\n' "$source_sha" >> "$GITHUB_OUTPUT"
 
@@ -90,7 +88,7 @@ jobs:
       contents: read
     env:
       SOURCE_SHA: ${{ needs.freeze.outputs.source_sha }}
-      RELEASE_TARGET: ${{ github.sha }}
+      RELEASE_TARGET: c33f8b9f7a53d84df224af40283f4d7c1d7fab16
       INPUTS_JSON: ${{ toJSON(inputs) }}
       DEBIAN_FRONTEND: noninteractive
       CCACHE_COMPILERCHECK: content
@@ -98,7 +96,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ github.sha }}
+          ref: c33f8b9f7a53d84df224af40283f4d7c1d7fab16
           sparse-checkout: .github/cloud-build
           persist-credentials: false
       - name: Install build dependencies on the disposable runner
@@ -108,22 +106,28 @@ jobs:
       - name: Generate AV5-only package, version and update-channel configuration
         id: plan
         run: node .github/cloud-build/av5/build-config.mjs plan
+      - name: Confirm inputs match the failed build under test
+        run: |
+          node - <<'NODE'
+          const assert = require('node:assert/strict');
+          const actual = require('./build-record/selection.json');
+          const expected = {"device":"zte_g7615av5","profile":"g7615av5-lite","packages":["luci-app-fwupdate","luci-app-zmesh"],"excluded_packages":["firewall","ip-tiny","luci-app-zte-fttr","luci-app-zte-sqm","luci-i18n-zte-sqm-zh-cn","npu-qos","sqm-npu-policy","zte-fttrd"],"mesh_stack":"zmesh","mesh_backend":"zwrt","rootfs_mode":"per-device","initramfs":false,"parallel_jobs":"4","download_cache":true,"ccache":true,"local_patches":false,"upstream_revision":"r0+38965-44bd6145dd","revision":"r38965+2-44bd6145dd"};
+          for (const [key, value] of Object.entries(expected)) assert.deepEqual(actual[key], value, key);
+          NODE
       - name: Restore verified source downloads
         if: steps.plan.outputs.download_cache == 'true'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ runner.temp }}/zwrt-source/dl
           key: zwrt-dl-v1-${{ runner.os }}-${{ needs.freeze.outputs.source_sha }}
           restore-keys: zwrt-dl-v1-${{ runner.os }}-
-          upload-chunk-size: 33554432
       - name: Restore shared ZTE compiler cache
         if: steps.plan.outputs.ccache == 'true'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ runner.temp }}/zwrt-source/.ccache
           key: zwrt-ccache-v1-${{ runner.os }}-zte-zx279133-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: zwrt-ccache-v1-${{ runner.os }}-zte-zx279133-
-          upload-chunk-size: 33554432
       - name: Resolve pinned feeds and AV5 packages
         run: bash .github/cloud-build/av5/build.sh configure
       - name: Download and verify sources
@@ -146,7 +150,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: g7615av5-lite-official-${{ github.run_number }}-${{ github.run_attempt }}
+          name: g7615av5-lite-isolated-apk-world-${{ github.run_number }}-${{ github.run_attempt }}
           path: firmware/
           if-no-files-found: error
           retention-days: 14
@@ -155,7 +159,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: g7615av5-lite-build-record-${{ github.run_number }}-${{ github.run_attempt }}
+          name: g7615av5-lite-isolated-apk-world-record-${{ github.run_number }}-${{ github.run_attempt }}
           path: build-record/
           if-no-files-found: warn
           retention-days: 14

@@ -1,0 +1,82 @@
+name: Dispatch two authorized isolated APK-world firmware verifications
+on:
+  push:
+    branches: ['verify/full-apk-world-20261222']
+permissions: {}
+concurrency:
+  group: dispatch-verified-isolated-apk-world-20261222
+  cancel-in-progress: false
+jobs:
+  dispatch:
+    if: >-
+      github.repository == '2686031441-dotcom/ZWRT' && github.repository_id == '1483468140' &&
+      github.ref == 'refs/heads/verify/full-apk-world-20261222' && github.event.created == true && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/workflows
+          persist-credentials: false
+      - name: Dispatch both approved test builds to the reviewed test ref
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node - <<'NODE'
+          'use strict';
+          const fs = require('node:fs');
+          const { createHash } = require('node:crypto');
+          const assert = require('node:assert/strict');
+          const branch = 'verify/full-apk-world-20261222', repository = '2686031441-dotcom/ZWRT', repositoryId = 1483468140;
+          const driver = '.github/workflows/dispatch-isolated-apk-world-builds.yml';
+          const allowed = {"build-sr1010-max.yml":{"sha":"95805346ac761ef15f47311307de4a4da851f53d19c4e9767d0c56bddeffeba3","inputs":{"mwan3":"false","upnp":"false","iptv":"false","lxc":"false","extra_packages":"","initramfs":"true","parallel_jobs":"4","download_cache":"true","ccache":"true"}},"build-g7615av5-lite.yml":{"sha":"5b3773fae9f2051373f3f3c6e585ede6608dcaddc42d86d30c1c943d856ae583","inputs":{"confirm_build":"true","initramfs":"false","parallel_jobs":"4","download_cache":"true","ccache":"true"}}};
+          const env = process.env, event = JSON.parse(fs.readFileSync(env.GITHUB_EVENT_PATH,'utf8'));
+          const ref = 'refs/heads/' + branch;
+          assert(env.GITHUB_REPOSITORY === repository && env.GITHUB_REPOSITORY_ID === String(repositoryId) &&
+            env.GITHUB_EVENT_NAME === 'push' && env.GITHUB_RUN_ATTEMPT === '1' && env.GITHUB_REF === ref &&
+            env.GITHUB_WORKFLOW_REF === repository + '/' + driver + '@' + ref, 'Wrong dispatcher identity.');
+          assert(event.repository.id === repositoryId && event.repository.full_name === repository &&
+            event.ref === ref && event.created === true && event.deleted === false && /^0{40}$/.test(event.before) &&
+            event.after === env.GITHUB_SHA && /^[0-9a-f]{40}$/.test(env.GITHUB_SHA), 'Wrong dispatcher event.');
+          const token = env.GH_TOKEN;
+          assert(token, 'GitHub did not provide the repository-scoped Actions token.');
+          const base = 'https://api.github.com/repos/' + repository;
+          async function get(endpoint) {
+            const res = await fetch(base + endpoint, { redirect:'error', signal:AbortSignal.timeout(20000),
+              headers:{Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28',
+                Authorization:'Bearer '+token,'User-Agent':'isolated-zwrt-build-validation'} });
+            assert(res.status === 200, 'GET '+endpoint+' returned '+res.status+'; stop without retry.');
+            return res.json();
+          }
+          (async () => {
+            assert.equal((await get('')).default_branch,'next');
+            for (const name of ['publish-sr1010-max.yml','publish-g7615av5-lite.yml']) {
+              const p = await get('/contents/.github/workflows/'+name+'?ref=next');
+              const latest = Buffer.from(p.content,'base64').toString('utf8');
+              assert(latest.includes('branches: [next]') && latest.includes("head_branch == 'next'"),
+                'A default-branch publication fence changed. No dispatch.');
+            }
+            for (const [file, expected] of Object.entries(allowed)) {
+              const local = fs.readFileSync('.github/workflows/'+file);
+              assert.equal(createHash('sha256').update(local).digest('hex'),expected.sha,'Isolated workflow bytes changed.');
+              assert.equal((await get('/actions/workflows/'+file)).state,'active');
+            }
+            for (const [file, expected] of Object.entries(allowed)) {
+              assert.equal((await get('/branches/'+encodeURIComponent(branch))).commit.sha,env.GITHUB_SHA,
+                'Isolated branch head changed.');
+              const res = await fetch(base + '/actions/workflows/' + file + '/dispatches',
+                { method:'POST', redirect:'error', signal:AbortSignal.timeout(20000),
+                  headers:{Accept:'application/vnd.github+json','Content-Type':'application/json',
+                    'X-GitHub-Api-Version':'2022-11-28',Authorization:'Bearer '+token,
+                    'User-Agent':'isolated-zwrt-build-validation'},
+                  body:JSON.stringify({ref:branch,inputs:expected.inputs}) });
+              assert([200,204].includes(res.status), 'Dispatch '+file+' returned '+res.status+'; do not retry.');
+              const detail = res.status===200 ? await res.json() : null;
+              console.log('Accepted workflow_dispatch for '+file+' on '+branch+' (HTTP '+res.status+')'+
+                (detail?.workflow_run_id ? ': '+detail.workflow_run_id : ''));
+            }
+          })().catch(e=>{ console.error(e.message); process.exitCode=1; });
+          NODE
