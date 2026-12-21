@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { inspectSysupgrade, verifyBuildConsistency, verifyFit } from './image-integrity.mjs';
 import { DEVICE, verifyConfig, updateImageName } from './build-config.mjs';
+import { verifyPackageManifest, verifyPackageReport } from './package-policy.mjs';
 
 export const OWNER_MARKER = '<!-- sr1010-safe-release-v1 -->';
 export const WORKFLOW = '.github/workflows/build-sr1010-max.yml';
@@ -148,6 +149,7 @@ export function verifyLocal(root, repo, run) {
   check(report.passed === true && report.source_commit === provenance.source_commit && report.device === DEVICE &&
     report.local_patches_applied === false && plan.packages.includes('luci-app-prism') && plan.packages.includes('luci-app-fwupdate'), 'Missing required policy/packages');
   verifyConfig(fs.readFileSync(path.join(record, 'full.config'), 'utf8'), plan);
+  verifyPackageReport(report, plan);
   for (const name of ['source-status.txt', 'tracked-source.diff'])
     check(fs.readFileSync(path.join(record, name), 'utf8').trim() === '', 'Build modified official source');
   const original = report.images.filter(i => i.name.endsWith('-squashfs-sysupgrade.bin'));
@@ -158,6 +160,7 @@ export function verifyLocal(root, repo, run) {
   check(manifests.length === 1, 'Missing package manifest');
   const manifest = fs.readFileSync(path.join(firmware, manifests[0]), 'utf8');
   check(manifest === fs.readFileSync(path.join(record, manifests[0]), 'utf8'), 'Package manifest differs');
+  verifyPackageManifest(manifest, plan);
   verifyBuildConsistency(load(record, 'profiles.json'), manifest, fs.readFileSync(path.join(record, 'full.config'), 'utf8'), integrity.metadata, provenance.source_commit);
   for (const item of report.images) {
     const file = path.join(firmware, item.name);
@@ -239,3 +242,4 @@ async function main(phase) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href)
   main(process.argv[2]).catch(e => { console.error(e.message); process.exitCode = 1; });
+

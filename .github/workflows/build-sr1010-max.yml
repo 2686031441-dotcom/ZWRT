@@ -6,10 +6,6 @@ on:
     - cron: '0 19 * * *'
   workflow_dispatch:
     inputs:
-      prism:
-        description: 'Prism 透明代理管理'
-        type: boolean
-        default: false
       mwan3:
         description: 'mwan3 多线管理'
         type: boolean
@@ -22,16 +18,12 @@ on:
         description: 'ZTE IPTV 管理'
         type: boolean
         default: false
-      fwupdate:
-        description: 'GitHub 固件更新管理插件'
-        type: boolean
-        default: false
       lxc:
         description: 'LXC 容器管理（会增加体积和编译时间）'
         type: boolean
         default: false
       extra_packages:
-        description: '其他软件包名称，空格分隔；留空则不额外添加'
+        description: '其他软件包，空格分隔；禁止重新加入 SQM / WireGuard 用户态组件'
         type: string
         default: ''
       initramfs:
@@ -195,4 +187,5 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
           compression-level: 6
+
 

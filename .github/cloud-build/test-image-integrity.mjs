@@ -8,6 +8,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { crc32, rawCrc32, readFwtoolMetadata, parseTar, parseFdt, verifyDeviceTree,
   verifyFit, verifyZteKernel, verifySquashfs, inspectSysupgrade, verifyBuildConsistency } from './image-integrity.mjs';
+import { verifyLocal, WORKFLOW } from './safe-release.mjs';
 
 const string = text => Buffer.from(text + '\0');
 const u32 = n => { const b = Buffer.alloc(4); b.writeUInt32BE(n); return b; };
@@ -149,7 +150,8 @@ test('Run #8 naming regression: collect -> verify -> prepare-release, with no ne
     const controls = fileURLToPath(new URL('.', import.meta.url));
     const env = { ...process.env, GITHUB_WORKSPACE: dir, RUNNER_TEMP: dir, GITHUB_OUTPUT: '',
       SOURCE_SHA: '15f21c4a1342346522f4a75b22f34eea509386d6', GITHUB_EVENT_NAME: 'push',
-      GITHUB_REPOSITORY: '2686031441-dotcom/ZWRT', GITHUB_STEP_SUMMARY: path.join(dir, 'summary') };
+      GITHUB_REPOSITORY: '2686031441-dotcom/ZWRT', GITHUB_STEP_SUMMARY: path.join(dir, 'summary'),
+      GITHUB_SHA: 'b'.repeat(40), RELEASE_TARGET: 'c'.repeat(40), GITHUB_RUN_ID: '123' };
     const helper = phase => execFileSync(process.execPath, [path.join(controls, 'build-config.mjs'), phase], { env });
     const collect = () => execFileSync('bash', [path.join(controls, 'build.sh'), 'collect'], { env });
     for (const d of [target, bin]) fs.mkdirSync(d, { recursive: true });
@@ -176,7 +178,7 @@ test('Run #8 naming regression: collect -> verify -> prepare-release, with no ne
     fs.writeFileSync(path.join(target, 'profiles.json'), JSON.stringify(profiles));
     const packages = ['kmod-zte-npu', 'kmod-zte-fnoffload', 'kmod-npu-tun', 'kmod-zte-rtl8372n',
       'kmod-usb-storage', 'kmod-usb-storage-uas', 'automount', 'block-mount', 'openssh-sftp-server',
-      'kmod-wireguard', 'wireguard-tools', 'luci-proto-wireguard', 'kmod-ip6-tunnel', 'luci-app-prism', 'luci-app-fwupdate'];
+      'zte-core', 'kmod-wireguard', 'kmod-ip6-tunnel', 'luci-app-prism', 'luci-app-fwupdate'];
     const manifest = ['kernel - 7.3.9~' + 'a'.repeat(32) + '-r1', ...packages.map(p => p + ' - 7.3.9-r1')].join('\n');
     fs.writeFileSync(path.join(target, prefix + '.manifest'), manifest);
     const config = fs.readFileSync(path.join(record, 'config.seed'), 'utf8') + 'CONFIG_ARCH="aarch64"\nCONFIG_CPU_TYPE="cortex-a53"\n' +
@@ -188,8 +190,22 @@ test('Run #8 naming regression: collect -> verify -> prepare-release, with no ne
     assert.deepEqual(fs.readFileSync(path.join(out, image)), data);
     helper('prepare-release');
     assert.deepEqual(fs.readFileSync(path.join(out, 'sr1010-max-next-r0+38693-15f21c4a13.bin')), data);
+    fs.writeFileSync(path.join(record, 'source-status.txt'), '');
+    const run = { id: 123, repository: { full_name: env.GITHUB_REPOSITORY },
+      head_repository: { full_name: env.GITHUB_REPOSITORY }, head_branch: 'next', path: WORKFLOW,
+      event: 'push', status: 'completed', conclusion: 'success', head_sha: env.GITHUB_SHA,
+      run_number: 1, run_attempt: 1 };
+    verifyLocal(dir, env.GITHUB_REPOSITORY, run);
+    // Publication repeats the exclusion check; a clean build-time report alone
+    // cannot authorize leaking the policy daemon back into an actual manifest.
+    for (const p of ['npu-qos', 'sqm-npu-policy', 'wireguard-tools', 'luci-proto-wireguard']) {
+      for (const dest of [out, record]) fs.writeFileSync(path.join(dest, prefix + '.manifest'), manifest + '\n' + p + ' - 1');
+      assert.throws(() => verifyLocal(dir, env.GITHUB_REPOSITORY, run), /Excluded package reappeared/);
+    }
+    for (const dest of [out, record]) fs.writeFileSync(path.join(dest, prefix + '.manifest'), manifest);
     fs.writeFileSync(path.join(target, 'sha256sums'), 'wrong\n');
     assert.throws(collect);
     assert.match(fs.readFileSync(path.join(record, 'verify-images.log'), 'utf8'), /Build checksum mismatch/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+

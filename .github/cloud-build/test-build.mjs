@@ -7,10 +7,10 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { resolveBuildOutputs, makePlan, seedConfig, verifyConfig, feedLocks, verifyMetadata, verifyPartitionSizes, readTarEntries, requireManifest, updateImageName, updateDefaults } from './build-config.mjs';
 
-test('Optional plugins stay unselected; explicit and extra selections are honored', () => {
-  assert.deepEqual(makePlan({}).packages, []);
+test('Prism and updater stay required; other plugins are opt-in', () => {
+  assert.deepEqual(makePlan({}).packages, ['luci-app-fwupdate', 'luci-app-prism']);
   const plan = makePlan({ prism: true, mwan3: true, extra_packages: 'curl luci-app-prism curl' });
-  assert.deepEqual(plan.packages, ['curl', 'luci-app-mwan3', 'luci-app-prism']);
+  assert.deepEqual(plan.packages, ['curl', 'luci-app-fwupdate', 'luci-app-mwan3', 'luci-app-prism']);
   assert.match(seedConfig(plan), /CONFIG_PACKAGE_luci-app-prism=y/);
 });
 test('Reject shell/config injection and malformed inputs', () => {
@@ -18,6 +18,8 @@ test('Reject shell/config injection and malformed inputs', () => {
     assert.throws(() => makePlan({ extra_packages }));
   assert.throws(() => makePlan({ prism: 'yes' }));
   assert.throws(() => makePlan({ parallel_jobs: '99' }));
+  assert.throws(() => makePlan({ prism: false }));
+  assert.throws(() => makePlan({ fwupdate: false }));
 });
 test('Scheduled and explicit push builds use the checked-in profile; manual selections stay independent', () => {
   const helper = fileURLToPath(new URL('./build-config.mjs', import.meta.url));
@@ -44,11 +46,11 @@ test('Scheduled and explicit push builds use the checked-in profile; manual sele
       const provenance = JSON.parse(fs.readFileSync(path.join(dir, 'build-record/build-provenance.json'), 'utf8'));
       assert.equal(provenance.official_branch, 'next');
       assert.equal(provenance.synced_repository_commit, 'c'.repeat(40));
-      if (event !== 'workflow_dispatch') {
+      {
         assert.equal(provenance.firmware_update.repository, '2686031441-dotcom/ZWRT');
         assert.equal(provenance.firmware_update.auto_install, false);
         assert.match(fs.readFileSync(path.join(dir, 'build-record/fwupdate.config'), 'utf8'), /option repo '2686031441-dotcom\/ZWRT'/);
-      } else assert.equal(provenance.firmware_update, null);
+      }
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   }
 });
@@ -65,10 +67,10 @@ test('Reject silent loss of packages, drivers, board choice or ramdisk option', 
   const plan = makePlan({ prism: true });
   const config = seedConfig(plan) + ['kmod-zte-npu', 'kmod-zte-fnoffload', 'kmod-npu-tun', 'kmod-zte-rtl8372n',
     'kmod-usb-storage', 'kmod-usb-storage-uas', 'automount', 'block-mount', 'openssh-sftp-server',
-    'kmod-wireguard', 'wireguard-tools', 'luci-proto-wireguard', 'kmod-ip6-tunnel'].map(p => `CONFIG_PACKAGE_${p}=y`).join('\n');
+    'zte-core', 'kmod-wireguard', 'kmod-ip6-tunnel'].map(p => `CONFIG_PACKAGE_${p}=y`).join('\n');
   verifyConfig(config, plan);
   assert.throws(() => verifyConfig(config.replace('CONFIG_PACKAGE_luci-app-prism=y', ''), plan));
-  for (const p of ['automount', 'openssh-sftp-server', 'wireguard-tools'])
+  for (const p of ['automount', 'openssh-sftp-server', 'kmod-wireguard', 'zte-core', 'luci-app-fwupdate'])
     assert.throws(() => verifyConfig(config.replace(`CONFIG_PACKAGE_${p}=y`, ''), plan));
   assert.throws(() => verifyConfig(config + '\nCONFIG_TARGET_zte_zx279133_DEVICE_other=y', plan));
   assert.throws(() => verifyConfig(config.replace('CONFIG_TARGET_ROOTFS_INITRAMFS=y', ''), plan));
@@ -125,3 +127,4 @@ test('SR1010 Max outputs must be unique and match the official profile exactly',
       assert.throws(() => choose(files, patch));
   }
 });
+

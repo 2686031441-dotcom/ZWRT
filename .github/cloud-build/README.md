@@ -6,9 +6,21 @@
 
 - 将本 Fork 的默认分支切到 `next` 后，**Build SR1010 Max - Official** 每天北京时间 **03:00** 自动运行（UTC 前一天 19:00，`0 19 * * *`）。GitHub 调度可能延迟；任务排队，不中止在跑构建。
 - 定时构建读取 `scheduled-inputs.json`，保留 Prism、官方固件更新插件、sysupgrade 与 initramfs 救援镜像，4 线程编译，并复用下载缓存和编译缓存；不继承上一次手动选项。
-- 手动运行：进入 **Actions → Build SR1010 Max - Official → Run workflow**，选择 `next` 并按需勾选插件。原有插件默认值不变；ccache 默认开启，可单独关闭。
+- 手动运行：进入 **Actions → Build SR1010 Max - Official → Run workflow**，选择 `next`。手动、定时及显式推送构建统一固定保留 Prism 和官方固件更新插件，其余额外插件默认不选；ccache 默认开启，可单独关闭。
 - 普通构建控制文件改动推送到 `next` 只运行自检；只有定时、手动或符合路径过滤且提交信息含 `[build-firmware]` 的 `next` 推送才进行完整构建。
-- 仍保留官方机型默认的 USB 存储/自动挂载、SFTP、WireGuard 和 IPv6 隧道。在实际配置和设备 manifest 中核对，缺失即失败。
+- 保留官方机型的 NPU 驱动、USB 存储/自动挂载、SFTP 和 IPv6 隧道；在配置和实际设备 manifest 中核对，缺失即失败。
+
+## 星云 MAX 预装精简策略
+
+所有构建入口使用 `sr1010-no-sqm-wireguard-userspace-v1`：成品不预装 `luci-app-zte-sqm`、`luci-i18n-zte-sqm-zh-cn`、`sqm-npu-policy`、`npu-qos`、`wireguard-tools`、`luci-proto-wireguard`。不接受通过额外选包重新加入这些组件。
+
+**保留 `kmod-wireguard` 内核模块**：官方 `kmod-zte-fnoffload` 与平台 Kconfig 直接依赖/选择它，删除会与“保留 NPU 加速、保持官方源码”冲突。此例外不包含 WireGuard 管理界面和工具。
+
+官方平台会强制选择部分上述用户态包，单写 `# CONFIG_PACKAGE_... is not set` 会被 defconfig 恢复。本流程使用官方原生的单设备选择 + per-device rootfs，并在设备附加软件包列表中指定负项，构建源码保持干净。部分组件仍可能被上游规则编译为软件包，但不得预装进星云成品。配置解析后检查排除参数，收集产物和独立发布前再次检查设备 manifest，发现泄漏或缺失必需组件即失败，不发布。
+
+排除清单保存在 `selection.json`、`excluded-packages.txt` 与镜像核验报告中。旧的已验证构建记录继续按原选包要求核验；它们不应被标为已应用这套精简策略。
+
+仅调整云编译选包，不修改当前路由器的分流、DNS、RTC 防护、节点或主备检测，也不把本地运行补丁放入固件。已有自定义配置仍通过设备的保留配置升级与私有备份恢复；清空配置升级不会自动带回这些本地配置。AV5 配置、发布渠道及共享 ccache 机制不变。
 
 ## 每次执行
 
@@ -39,4 +51,5 @@
 GitHub 的缓存恢复与编译命中率是两件事：唯一保存键通常显示非精确命中，但仍可按前缀恢复旧缓存。真实 Hits/Misses 由实际使用的 ccache 二进制统计，保存为构建记录中的 `ccache-stats.txt`、`ccache-counters.txt`、`ccache-config.txt` 并显示于任务摘要。第一次、缓存淘汰、并行任务各自保存不同增量时，命中率可能较低；不承诺固定加速比例。成功任务自动保存，失败保留上一份可用缓存。
 
 `dl` 下载缓存仍独立复用；不复用本地 WSL 编译目录。Runner 编译前至少需 35 GiB 实际剩余空间，编译最多 350 分钟。
+
 

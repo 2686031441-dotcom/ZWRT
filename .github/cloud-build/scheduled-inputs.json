@@ -1,4 +1,5 @@
 {
+  "package_policy": "sr1010-no-sqm-wireguard-userspace-v1",
   "prism": true,
   "mwan3": false,
   "upnp": false,
@@ -11,3 +12,4 @@
   "download_cache": true,
   "ccache": true
 }
+

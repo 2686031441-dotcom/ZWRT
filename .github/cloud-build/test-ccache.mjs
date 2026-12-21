@@ -5,7 +5,7 @@ import {makePlan,seedConfig,verifyConfig} from './build-config.mjs';
 
 const required = ['kmod-zte-npu','kmod-zte-fnoffload','kmod-npu-tun','kmod-zte-rtl8372n',
   'kmod-usb-storage','kmod-usb-storage-uas','automount','block-mount','openssh-sftp-server',
-  'kmod-wireguard','wireguard-tools','luci-proto-wireguard','kmod-ip6-tunnel'];
+  'zte-core','kmod-wireguard','kmod-ip6-tunnel'];
 const resolved = plan => seedConfig(plan) + required.map(p => 'CONFIG_PACKAGE_'+p+'=y').join('\n');
 
 test('Daily/manual cache defaults and explicit opt-out stay independent of download cache', () => {
@@ -50,3 +50,4 @@ test('Both device workflows restore the same platform cache after source checkou
   assert.doesNotMatch(shell,/CCACHE_SLOPPINESS=[^\n]+/);
   assert.doesNotMatch(star,/all_kmods/);
 });
+

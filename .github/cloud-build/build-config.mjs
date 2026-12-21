@@ -5,6 +5,8 @@ import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { inspectSysupgrade, verifyBuildConsistency, verifyFit } from './image-integrity.mjs';
+import { PACKAGE_POLICY, MANDATORY_PACKAGES, EXCLUDED_PACKAGES, packagePolicy, targetConfigLines,
+  isExcludedPackage, verifyPackageManifest, packageVerification, verifyPackageReport } from './package-policy.mjs';
 
 export const FEATURES = {
   prism: ['luci-app-prism'], mwan3: ['luci-app-mwan3'], upnp: ['luci-app-upnp'],
@@ -47,9 +49,6 @@ export function updateDefaults(repository) {
   check(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository ?? ''), 'Invalid firmware update repository.');
   return `config fwupdate 'main'\n\toption auto_check '1'\n\toption repo '${repository}'\n`;
 }
-const REQUIRED = ['kmod-zte-npu', 'kmod-zte-fnoffload', 'kmod-npu-tun', 'kmod-zte-rtl8372n',
-  'kmod-usb-storage', 'kmod-usb-storage-uas', 'automount', 'block-mount', 'openssh-sftp-server',
-  'kmod-wireguard', 'wireguard-tools', 'luci-proto-wireguard', 'kmod-ip6-tunnel'];
 function check(ok, message) { if (!ok) throw new Error(message); }
 function bool(value, fallback = false) {
   if (value === undefined) return fallback;
@@ -57,34 +56,42 @@ function bool(value, fallback = false) {
   return value === true || value === 'true';
 }
 export function makePlan(inputs) {
+  check(inputs.package_policy === undefined || inputs.package_policy === PACKAGE_POLICY, 'Wrong SR1010 package policy.');
   const selected = [];
-  for (const [feature, packages] of Object.entries(FEATURES)) if (bool(inputs[feature])) selected.push(...packages);
+  for (const [feature, packages] of Object.entries(FEATURES)) {
+    const mandatory = packages.some(p => MANDATORY_PACKAGES.includes(p));
+    const enabled = bool(inputs[feature], mandatory);
+    check(!mandatory || enabled, 'This SR1010 profile requires Prism and firmware update.');
+    if (enabled) selected.push(...packages);
+  }
   check(typeof (inputs.extra_packages ?? '') === 'string', 'Other packages must be text.');
   const extra = (inputs.extra_packages ?? '').trim().split(/\s+/).filter(Boolean);
   check(extra.length <= 80 && extra.every(p => /^[A-Za-z0-9][A-Za-z0-9+_.-]{0,99}$/.test(p)), 'Use space-separated package names only.');
   selected.push(...extra);
   const packages = [...new Set(selected)].sort();
+  check(!packages.some(isExcludedPackage), 'An extra package conflicts with the SQM/WireGuard userspace exclusions.');
   const parallel_jobs = String(inputs.parallel_jobs ?? '4');
   check(['1', '2', '4'].includes(parallel_jobs), 'Parallel jobs must be 1, 2 or 4.');
-  return { device: DEVICE, packages, initramfs: bool(inputs.initramfs, true), parallel_jobs,
+  return { device: DEVICE, packages, package_policy: PACKAGE_POLICY, excluded_packages: EXCLUDED_PACKAGES,
+    initramfs: bool(inputs.initramfs, true), parallel_jobs,
     download_cache: bool(inputs.download_cache, true), ccache: bool(inputs.ccache, true), local_patches: false };
 }
 export function seedConfig(plan) {
-  return ['CONFIG_TARGET_zte=y', 'CONFIG_TARGET_zte_zx279133=y', `CONFIG_TARGET_zte_zx279133_DEVICE_${DEVICE}=y`,
+  return ['CONFIG_TARGET_zte=y', 'CONFIG_TARGET_zte_zx279133=y', ...targetConfigLines(plan),
     ...(plan.initramfs ? ['CONFIG_TARGET_ROOTFS_INITRAMFS=y'] : ['# CONFIG_TARGET_ROOTFS_INITRAMFS is not set']),
     ...(plan.ccache ? ['CONFIG_DEVEL=y', 'CONFIG_CCACHE=y', 'CONFIG_CCACHE_DIR=""'] : ['# CONFIG_CCACHE is not set']),
     ...plan.packages.map(p => `CONFIG_PACKAGE_${p}=y`), ''].join('\n');
 }
 export function verifyConfig(config, plan) {
   const lines = new Set(config.split(/\r?\n/));
-  for (const line of ['CONFIG_TARGET_zte=y', 'CONFIG_TARGET_zte_zx279133=y', `CONFIG_TARGET_zte_zx279133_DEVICE_${DEVICE}=y`,
-    ...[...REQUIRED, ...plan.packages].map(p => `CONFIG_PACKAGE_${p}=y`)]) check(lines.has(line), `Required selection did not resolve: ${line}`);
+  for (const line of ['CONFIG_TARGET_zte=y', 'CONFIG_TARGET_zte_zx279133=y', ...targetConfigLines(plan),
+    ...[...packagePolicy(plan).required, ...plan.packages].map(p => `CONFIG_PACKAGE_${p}=y`)]) check(lines.has(line), `Required selection did not resolve: ${line}`);
   // Old verified records have no cache selection and remain publishable.
   if (plan.ccache === true) {
     for (const line of ['CONFIG_DEVEL=y', 'CONFIG_CCACHE=y', 'CONFIG_CCACHE_DIR=""'])
       check(lines.has(line), 'Compiler cache selection did not resolve: ' + line);
   } else if (plan.ccache === false) check(!lines.has('CONFIG_CCACHE=y'), 'Compiler cache was explicitly disabled.');
-  const boards = [...lines].filter(s => /^CONFIG_TARGET_zte_zx279133_DEVICE_.*=y$/.test(s));
+  const boards = [...lines].filter(s => /^CONFIG_TARGET_(?:DEVICE_)?zte_zx279133_DEVICE_.*=y$/.test(s));
   check(boards.length === 1, 'Expected exactly one selected board.');
   check(lines.has('CONFIG_TARGET_ROOTFS_INITRAMFS=y') === plan.initramfs, 'Initramfs selection did not resolve as requested.');
 }
@@ -161,6 +168,7 @@ function main(phase) {
     if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `download_cache=${plan.download_cache}\nccache=${plan.ccache}\n`);
     writeJson(planFile, plan); fs.writeFileSync(path.join(record, 'config.seed'), seedConfig(plan));
     fs.writeFileSync(path.join(record, 'selected-packages.txt'), plan.packages.join('\n') + '\n');
+    fs.writeFileSync(path.join(record, 'excluded-packages.txt'), plan.excluded_packages.join('\n') + '\n');
     writeJson(path.join(record, 'build-provenance.json'), { started_at: new Date().toISOString(),
       official_repository: 'fxfall/ZWRT', official_branch: 'next', source_commit: process.env.SOURCE_SHA,
       trigger_event: process.env.GITHUB_EVENT_NAME,
@@ -184,9 +192,10 @@ function main(phase) {
     const verified = JSON.parse(fs.readFileSync(path.join(out, 'image-verification.json'), 'utf8'));
     check(verified.passed === true && verified.source_commit === process.env.SOURCE_SHA && verified.device === DEVICE, 'Release verification does not match this build.');
     verifyConfig(fs.readFileSync(path.join(record, 'full.config'), 'utf8'), plan);
+    verifyPackageReport(verified, plan);
     const packageManifest = fs.readdirSync(out).filter(n => n.includes(DEVICE) && n.endsWith('.manifest'));
     check(packageManifest.length === 1, 'Expected one device package manifest before publication.');
-    requireManifest(fs.readFileSync(path.join(out, packageManifest[0]), 'utf8'), [...REQUIRED, ...plan.packages]);
+    verifyPackageManifest(fs.readFileSync(path.join(out, packageManifest[0]), 'utf8'), plan);
     const image = verified.images.find(i => i.name.endsWith('-squashfs-sysupgrade.bin'));
     check(image, 'Verified sysupgrade image is missing.');
     const name = updateImageName(verified.metadata.version.revision, process.env.SOURCE_SHA);
@@ -207,6 +216,7 @@ function main(phase) {
     verifyConfig(fs.readFileSync(path.join(source, '.config'), 'utf8'), plan); return;
   }
   check(phase === 'verify-images', 'Unknown phase.');
+  verifyConfig(fs.readFileSync(path.join(source, '.config'), 'utf8'), plan);
   const target = path.join(source, 'bin/targets/zte/zx279133');
   const profiles = JSON.parse(fs.readFileSync(path.join(target, 'profiles.json'), 'utf8'));
   const { imageName, manifestName, selectedImages } = resolveBuildOutputs(profiles, fs.readdirSync(target), plan.initramfs);
@@ -224,7 +234,7 @@ function main(phase) {
   const integrity = inspectSysupgrade(image);
   check(isDeepStrictEqual(integrity.metadata, metadata), 'Embedded metadata differs from fwtool output.');
   const manifest = fs.readFileSync(path.join(target, manifestName), 'utf8');
-  requireManifest(manifest, [...REQUIRED, ...plan.packages]);
+  verifyPackageManifest(manifest, plan);
   const consistency = verifyBuildConsistency(profiles, manifest, fs.readFileSync(path.join(source, '.config'), 'utf8'), metadata, process.env.SOURCE_SHA);
   const initramfsChecks = [];
   const manifestHashes = fs.readFileSync(path.join(target, 'sha256sums'), 'utf8');
@@ -243,6 +253,7 @@ function main(phase) {
     if (fs.existsSync(path.join(target, n))) fs.copyFileSync(path.join(target, n), path.join(record, n));
   fs.copyFileSync(path.join(target, manifestName), path.join(out, manifestName));
   const result = { passed: true, source_commit: process.env.SOURCE_SHA, device: DEVICE, metadata, sizes, images: hashes,
+    ...packageVerification(plan),
     selected_packages_verified: plan.packages, local_patches_applied: false, device_boot_tested: false,
     offline_integrity: integrity, package_consistency: consistency, initramfs_integrity: initramfsChecks,
     compatibility_scope: { offline_structure_and_consistency: 'passed', router_sysupgrade_test: 'not_run',
@@ -254,3 +265,4 @@ function main(phase) {
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   try { main(process.argv[2]); } catch (error) { console.error(error.message); process.exitCode = 1; }
 }
+
