@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { inspectSysupgrade, verifyBuildConsistency, verifyFit } from './image-integrity.mjs';
 import { DEVICE, verifyConfig, updateImageName } from './build-config.mjs';
 import { verifyPackageManifest, verifyPackageReport } from './package-policy.mjs';
+import { verifyImageManifestEvidence } from './image-package-manifest.mjs';
 
 export const OWNER_MARKER = '<!-- sr1010-safe-release-v1 -->';
 export const WORKFLOW = '.github/workflows/build-sr1010-max.yml';
@@ -161,6 +162,7 @@ export function verifyLocal(root, repo, run) {
   const manifest = fs.readFileSync(path.join(firmware, manifests[0]), 'utf8');
   check(manifest === fs.readFileSync(path.join(record, manifests[0]), 'utf8'), 'Package manifest differs');
   verifyPackageManifest(manifest, plan);
+  if (plan.package_policy) verifyImageManifestEvidence(report.image_package_manifest, original[0], manifest);
   verifyBuildConsistency(load(record, 'profiles.json'), manifest, fs.readFileSync(path.join(record, 'full.config'), 'utf8'), integrity.metadata, provenance.source_commit);
   for (const item of report.images) {
     const file = path.join(firmware, item.name);

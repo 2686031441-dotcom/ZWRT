@@ -118,6 +118,9 @@ test('SR1010 Max outputs must be unique and match the official profile exactly',
     }, files, ramdisk);
     const files = [sys, rescue, manifest];
     assert.deepEqual(choose(files), { imageName: sys, selectedImages: [sys, rescue], manifestName: manifest });
+    assert.deepEqual(resolveBuildOutputs({target:'zte/zx279133',profiles:{'zte_zxslc-sr1010-max':profile}},
+      [sys,rescue,dist+'-zte-zx279133.manifest'],true,true),
+      {imageName:sys,selectedImages:[sys,rescue],manifestName:manifest});
     assert.deepEqual(choose([sys, manifest], { images: images.slice(0, 1) }, false).selectedImages, [sys]);
     for (const missing of files) assert.throws(() => choose(files.filter(f => f !== missing)));
     for (const f of files) assert.throws(() => choose([...files, f.replace(dist, dist === 'zwrt' ? 'immortalwrt' : 'zwrt')]));

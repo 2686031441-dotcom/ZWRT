@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { inspectSysupgrade, verifyBuildConsistency, verifyFit } from './image-integrity.mjs';
+import { imagePackageManifest } from './image-package-manifest.mjs';
 import { PACKAGE_POLICY, MANDATORY_PACKAGES, EXCLUDED_PACKAGES, packagePolicy, targetConfigLines,
   CONFLICTING_PROVIDERS, isExcludedPackage, verifyPackageManifest, packageVerification, verifyPackageReport } from './package-policy.mjs';
 
@@ -16,7 +17,7 @@ export const DEVICE = 'zte_zxslc-sr1010-max';
 // Resolve only this profile's exact official outputs. Do not glob the first
 // sysupgrade image: another board or a stale prefix can share the target folder.
 const prefixes = ['zwrt', 'immortalwrt'].map(dist => `${dist}-zte-zx279133-${DEVICE}`);
-export function resolveBuildOutputs(profiles, names, initramfs) {
+export function resolveBuildOutputs(profiles, names, initramfs, manifestFromImage = false) {
   const profile = profiles?.profiles?.[DEVICE];
   check(profiles?.target === 'zte/zx279133' && Array.isArray(profile?.supported_devices) &&
     profile.supported_devices.includes('zte,zx279133-sr1010-max'), 'Wrong target or device in profiles.json.');
@@ -37,7 +38,7 @@ export function resolveBuildOutputs(profiles, names, initramfs) {
   const imageName = select('-squashfs-sysupgrade.bin', 'sysupgrade', 'squashfs');
   const selectedImages = [imageName];
   if (initramfs) selectedImages.push(select('-initramfs.itb', 'kernel', 'initramfs'));
-  return { imageName, selectedImages, manifestName: select('.manifest') };
+  return { imageName, selectedImages, manifestName: manifestFromImage ? prefix + '.manifest' : select('.manifest') };
 }
 export function updateImageName(revision, sourceSha) {
   const match = /^r([0-9]+)(?:\+([0-9]+))?-([0-9a-f]{7,40})$/.exec(revision ?? '');
@@ -223,8 +224,9 @@ function main(phase) {
   verifyConfig(fs.readFileSync(path.join(source, '.config'), 'utf8'), plan);
   const target = path.join(source, 'bin/targets/zte/zx279133');
   const profiles = JSON.parse(fs.readFileSync(path.join(target, 'profiles.json'), 'utf8'));
-  const { imageName, manifestName, selectedImages } = resolveBuildOutputs(profiles, fs.readdirSync(target), plan.initramfs);
-  for (const file of [...selectedImages, manifestName]) {
+  const fromImage = !packagePolicy(plan).legacy;
+  const { imageName, manifestName, selectedImages } = resolveBuildOutputs(profiles, fs.readdirSync(target), plan.initramfs, fromImage);
+  for (const file of [...selectedImages, ...(fromImage ? [] : [manifestName])]) {
     const stat = fs.lstatSync(path.join(target, file));
     check(stat.isFile() && stat.size > 0, 'Expected a non-empty regular file: ' + file);
   }
@@ -237,7 +239,9 @@ function main(phase) {
   const sizes = verifyPartitionSizes(readTarEntries(image));
   const integrity = inspectSysupgrade(image);
   check(isDeepStrictEqual(integrity.metadata, metadata), 'Embedded metadata differs from fwtool output.');
-  const manifest = fs.readFileSync(path.join(target, manifestName), 'utf8');
+  const extracted = fromImage ? imagePackageManifest(image, source) : null;
+  if (extracted) fs.writeFileSync(path.join(target, manifestName), extracted.manifest);
+  const manifest = extracted?.manifest ?? fs.readFileSync(path.join(target, manifestName), 'utf8');
   verifyPackageManifest(manifest, plan);
   const consistency = verifyBuildConsistency(profiles, manifest, fs.readFileSync(path.join(source, '.config'), 'utf8'), metadata, process.env.SOURCE_SHA);
   const initramfsChecks = [];
@@ -258,6 +262,7 @@ function main(phase) {
   fs.copyFileSync(path.join(target, manifestName), path.join(out, manifestName));
   const result = { passed: true, source_commit: process.env.SOURCE_SHA, device: DEVICE, metadata, sizes, images: hashes,
     ...packageVerification(plan),
+    ...(extracted ? { image_package_manifest: extracted.evidence } : {}),
     selected_packages_verified: plan.packages, local_patches_applied: false, device_boot_tested: false,
     offline_integrity: integrity, package_consistency: consistency, initramfs_integrity: initramfsChecks,
     compatibility_scope: { offline_structure_and_consistency: 'passed', router_sysupgrade_test: 'not_run',

@@ -160,7 +160,9 @@ test('Run #8 naming regression: collect -> verify -> prepare-release, with no ne
     const info = metadata(); info.version.revision = 'r0+38693-15f21c4a13';
     const device = 'zte_zxslc-sr1010-max', prefix = 'zwrt-zte-zx279133-' + device;
     const image = prefix + '-squashfs-sysupgrade.bin', rescue = prefix + '-initramfs.itb';
-    // A fixture double supplies only fwtool's metadata output. The independent byte checks still run.
+    // Tool doubles supply metadata and package database reads for the compact
+    // byte fixture; all independent image checks still run. A separate test
+    // verifies real SquashFS extraction.
     fs.writeFileSync(path.join(bin, 'fwtool'), '#!/bin/sh\nset -eu\n[ "$1" = "-i" ]\n[ "$3" = "' +
       path.join(target, image) + '" ]\ncp "$GITHUB_WORKSPACE/fixture.json" "$2"\n', { mode: 0o755 });
     fs.writeFileSync(path.join(dir, 'fixture.json'), JSON.stringify(info));
@@ -180,7 +182,13 @@ test('Run #8 naming regression: collect -> verify -> prepare-release, with no ne
       'kmod-usb-storage', 'kmod-usb-storage-uas', 'automount', 'block-mount', 'openssh-sftp-server',
       'zte-core', 'kmod-wireguard', 'kmod-ip6-tunnel', 'firewall4', 'ip-full', 'luci-app-prism', 'luci-app-fwupdate'];
     const manifest = ['kernel - 7.3.9~' + 'a'.repeat(32) + '-r1', ...packages.map(p => p + ' - 7.3.9-r1')].join('\n');
-    fs.writeFileSync(path.join(target, prefix + '.manifest'), manifest);
+    // Run #22 produced a generic manifest, not a device-named one. It describes
+    // root.orig, including removed packages, so renaming it would be incorrect.
+    fs.writeFileSync(path.join(target, 'zwrt-zte-zx279133.manifest'), manifest + '\nnpu-qos - 1');
+    fs.writeFileSync(path.join(dir, 'fixture-apk-manifest'), manifest.replaceAll(' - ', ' '));
+    fs.writeFileSync(path.join(bin, 'unsquashfs'), '#!/bin/sh\nset -eu\n[ "$1" = "-no-progress" ]\n[ "$4" = "-d" ]\nmkdir -p "$5/lib/apk/db"\ncp "$GITHUB_WORKSPACE/fixture-apk-manifest" "$5/lib/apk/db/fixture"\n', {mode:0o755});
+    fs.writeFileSync(path.join(bin, 'apk'), '#!/bin/sh\nset -eu\n[ "$1" = "--root" ]\ncat "$2/lib/apk/db/fixture"\n', {mode:0o755});
+    env.PATH = bin + path.delimiter + env.PATH;
     const config = fs.readFileSync(path.join(record, 'config.seed'), 'utf8') + 'CONFIG_ARCH="aarch64"\nCONFIG_CPU_TYPE="cortex-a53"\n' +
       packages.map(p => 'CONFIG_PACKAGE_' + p + '=y').join('\n');
     fs.writeFileSync(path.join(source, '.config'), config);
@@ -188,6 +196,8 @@ test('Run #8 naming regression: collect -> verify -> prepare-release, with no ne
     collect();
     const out = path.join(dir, 'firmware');
     assert.deepEqual(fs.readFileSync(path.join(out, image)), data);
+    assert.equal(fs.readFileSync(path.join(out, prefix + '.manifest'), 'utf8'), manifest.split('\n').sort().join('\n')+'\n');
+    assert.equal(JSON.parse(fs.readFileSync(path.join(out, 'image-verification.json'))).image_package_manifest.method,'apk-from-final-image');
     helper('prepare-release');
     assert.deepEqual(fs.readFileSync(path.join(out, 'sr1010-max-next-r0+38693-15f21c4a13.bin')), data);
     fs.writeFileSync(path.join(record, 'source-status.txt'), '');
