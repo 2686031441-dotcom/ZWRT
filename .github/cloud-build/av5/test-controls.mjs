@@ -22,7 +22,7 @@ test('compilation stays paused until an explicit later manual build or schedule 
 
 test('AV5 has its own Lite profile with the updater and required hardware drivers', () => {
   const p = plan();
-  assert.deepEqual(p.packages, ['luci-app-fwupdate']);
+  assert.deepEqual(p.packages, ['luci-app-fwupdate', 'luci-app-zmesh']);
   for (const name of ['kmod-zte-zx279201', 'kmod-mt7916-firmware', 'zte-pon-tools', 'fwupdate']) assert.ok(REQUIRED.includes(name));
   assert.throws(() => makePlan({}, { ...PROFILE, packages: [...PROFILE.packages, 'luci-app-prism'] }), /Full-edition/);
   assert.throws(() => makePlan({}, { ...PROFILE, device: 'zte_zxslc-sr1010-max' }), /Wrong AV5/);
@@ -32,13 +32,13 @@ test('AV5 has its own Lite profile with the updater and required hardware driver
 });
 
 test('installed and metadata revisions preserve source count and an explicit configuration revision', () => {
-  assert.equal(revisionForProfile('r0+39000-' + source.slice(0, 10), source), 'r39000+1-' + source.slice(0, 10));
+  assert.equal(revisionForProfile('r0+39000-' + source.slice(0, 10), source), 'r39000+2-' + source.slice(0, 10));
   assert.equal(revisionForProfile('r38900+100-' + source.slice(0, 10), source, 2), 'r39000+2-' + source.slice(0, 10));
   assert.throws(() => revisionForProfile('r0-' + source.slice(0, 10), source), /Invalid revision/);
   assert.throws(() => revisionForProfile('r39000-fffffff', source), /Wrong source/);
   const shell = fs.readFileSync(new URL('./build.sh', import.meta.url), 'utf8');
   assert.match(shell, /make -j"\$jobs" V=s REVISION="\$revision"/);
-  assert.match(seedConfig(plan()), /CONFIG_VERSION_CODE="r39000\+1-/);
+  assert.match(seedConfig(plan()), /CONFIG_VERSION_CODE="r39000\+2-/);
 });
 
 test('version configuration retains IMAGEOPT and stable filenames after defconfig', () => {

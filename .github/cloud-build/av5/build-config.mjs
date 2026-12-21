@@ -9,7 +9,26 @@ import { inspectSysupgrade, verifyBuildConsistency, verifyFit } from './image-in
 export const PROFILE = JSON.parse(fs.readFileSync(new URL('./profile.json', import.meta.url), 'utf8'));
 export const FEATURES = {
   fwupdate: ['luci-app-fwupdate'],
+  mesh: ['luci-app-zmesh'],
 };
+export const REQUIRED_FEATURE_FILES = [
+  'usr/sbin/zmesh-agent', 'usr/sbin/zmeshd', 'usr/bin/zmesh-ctl',
+  'usr/lib/libzmeshd_ir.so', 'etc/config/zmesh',
+  'etc/init.d/zmesh-agent', 'etc/init.d/zmeshd',
+  'usr/share/luci/menu.d/luci-app-zmesh.json', 'usr/share/rpcd/ucode/luci.zmesh',
+];
+export const FORBIDDEN_FEATURE_FILES = [
+  'usr/sbin/zte-fttrd', 'etc/config/zte_fttr', 'etc/init.d/zte-fttrd',
+  'usr/sbin/sqm-npu-ctl', 'usr/sbin/sqm-npu-autorate',
+  'etc/config/sqm-npu', 'etc/init.d/sqm-npu', 'usr/sbin/zte-meshd',
+  'usr/sbin/npu-qos',
+];
+export function verifyFeatureFiles(paths) {
+  const files = new Set(paths);
+  for (const name of REQUIRED_FEATURE_FILES) check(files.has(name), 'Required ZMesh file missing: ' + name);
+  for (const name of FORBIDDEN_FEATURE_FILES) check(!files.has(name), 'Removed feature is still embedded: ' + name);
+  return { required_files: REQUIRED_FEATURE_FILES, excluded_files: FORBIDDEN_FEATURE_FILES };
+}
 export const DEVICE = 'zte_g7615av5';
 // Resolve only this profile's exact official outputs. Do not glob the first
 // sysupgrade image: another board or a stale prefix can share the target folder.
@@ -57,7 +76,14 @@ export function makePlan(inputs = {}, profile = PROFILE) {
   check(profile.id === 'g7615av5-lite' && profile.device === DEVICE && profile.compatible === 'zte,g7615av5', 'Wrong AV5 profile.');
   check(Number.isSafeInteger(profile.config_revision) && profile.config_revision > 0, 'Invalid config revision.');
   const packages = [...new Set(profile.packages)].sort();
-  check(packages.includes('luci-app-fwupdate') && packages.every(p => /^[A-Za-z0-9][A-Za-z0-9+_.-]{0,99}$/.test(p)), 'Invalid AV5 package selection.');
+  check(packages.includes('luci-app-fwupdate') && packages.includes('luci-app-zmesh') &&
+    packages.every(p => /^[A-Za-z0-9][A-Za-z0-9+_.-]{0,99}$/.test(p)), 'Invalid AV5 package selection.');
+  check(profile.mesh_stack === 'zmesh' && profile.mesh_backend === 'zwrt', 'Wrong AV5 Mesh backend.');
+  check(profile.rootfs_mode === 'per-device', 'AV5 requires per-device package exclusions.');
+  check(Array.isArray(profile.excluded_packages), 'Missing AV5 package exclusions.');
+  const excluded_packages = [...new Set(profile.excluded_packages)].sort();
+  check(excluded_packages.every(p => /^[A-Za-z0-9][A-Za-z0-9+_.-]{0,99}$/.test(p) &&
+    !packages.includes(p) && !profile.required_packages.includes(p)), 'Conflicting AV5 package exclusions.');
   check(!profile.forbidden_packages.some(p => packages.includes(p)), 'Full-edition package selected in Lite profile.');
   const parallel_jobs = String(inputs.parallel_jobs ?? profile.parallel_jobs);
   check(['1', '2', '4'].includes(parallel_jobs), 'Parallel jobs must be 1, 2 or 4.');
@@ -65,9 +91,12 @@ export function makePlan(inputs = {}, profile = PROFILE) {
     device: profile.device, packages, config_revision: profile.config_revision,
     required: profile.required_packages, forbidden: profile.forbidden_packages,
     layout: [profile.kernel_offset, profile.kernel_bytes, profile.ubi_offset, profile.ubi_bytes],
-    channel_path: profile.channel_path,
+    channel_path: profile.channel_path, excluded_packages,
+    mesh_stack: profile.mesh_stack, mesh_backend: profile.mesh_backend, rootfs_mode: profile.rootfs_mode,
   })).digest('hex');
-  return { device: DEVICE, profile: profile.id, packages, config_revision: profile.config_revision, config_digest,
+  return { device: DEVICE, profile: profile.id, packages, excluded_packages,
+    mesh_stack: profile.mesh_stack, mesh_backend: profile.mesh_backend, rootfs_mode: profile.rootfs_mode,
+    config_revision: profile.config_revision, config_digest,
     initramfs: bool(inputs.initramfs, profile.initramfs), parallel_jobs,
     download_cache: bool(inputs.download_cache, profile.download_cache),
     ccache: bool(inputs.ccache, profile.ccache ?? true), local_patches: false };
@@ -91,18 +120,29 @@ export function channelUrl(repository) {
 }
 export function seedConfig(plan) {
   check(plan.revision && plan.config_digest, 'Versioned plan is required.');
-  return ['CONFIG_TARGET_zte=y', 'CONFIG_TARGET_zte_zx279133=y', `CONFIG_TARGET_zte_zx279133_DEVICE_${DEVICE}=y`,
+  return ['CONFIG_TARGET_zte=y', 'CONFIG_TARGET_zte_zx279133=y',
+    'CONFIG_TARGET_MULTI_PROFILE=y', '# CONFIG_TARGET_ALL_PROFILES is not set', 'CONFIG_TARGET_PER_DEVICE_ROOTFS=y',
+    `CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_${DEVICE}=y`,
+    `CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_${DEVICE}="${plan.excluded_packages.map(p => '-' + p).join(' ')}"`,
     ...(plan.initramfs ? ['CONFIG_TARGET_ROOTFS_INITRAMFS=y'] : ['# CONFIG_TARGET_ROOTFS_INITRAMFS is not set']),
     'CONFIG_IMAGEOPT=y', 'CONFIG_VERSIONOPT=y', `CONFIG_VERSION_CODE="${plan.revision}"`,
     '# CONFIG_VERSION_FILENAMES is not set', '# CONFIG_VERSION_CODE_FILENAMES is not set',
     ...(plan.ccache ? ['CONFIG_DEVEL=y', 'CONFIG_CCACHE=y', 'CONFIG_CCACHE_DIR=""'] : ['# CONFIG_CCACHE is not set']),
-    ...plan.packages.map(p => `CONFIG_PACKAGE_${p}=y`), ''].join('\n');
+    'CONFIG_ZMESH_AGENT_MOD_ZWRT=y',
+    '# CONFIG_ZMESH_AGENT_MOD_QWRT is not set', '# CONFIG_ZMESH_AGENT_NO_WSC is not set',
+    ...plan.packages.map(p => `CONFIG_PACKAGE_${p}=y`),
+    ...plan.excluded_packages.map(p => `# CONFIG_PACKAGE_${p} is not set`), ''].join('\n');
 }
 export function verifyConfig(config, plan) {
   const lines = new Set(config.split(/\r?\n/));
-  for (const line of ['CONFIG_TARGET_zte=y', 'CONFIG_TARGET_zte_zx279133=y', `CONFIG_TARGET_zte_zx279133_DEVICE_${DEVICE}=y`,
-    ...[...REQUIRED, ...plan.packages].map(p => `CONFIG_PACKAGE_${p}=y`)]) check(lines.has(line), `Required selection did not resolve: ${line}`);
-  const boards = [...lines].filter(s => /^CONFIG_TARGET_zte_zx279133_DEVICE_.*=y$/.test(s));
+  for (const line of ['CONFIG_TARGET_zte=y', 'CONFIG_TARGET_zte_zx279133=y',
+    'CONFIG_TARGET_MULTI_PROFILE=y', 'CONFIG_TARGET_PER_DEVICE_ROOTFS=y',
+    `CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_${DEVICE}=y`]) check(lines.has(line), `Required selection did not resolve: ${line}`);
+  for (const p of REQUIRED) check(lines.has(`CONFIG_PACKAGE_${p}=y`) || lines.has(`CONFIG_PACKAGE_${p}=m`),
+    `Required selection did not resolve: CONFIG_PACKAGE_${p}=y/m`);
+  for (const p of plan.packages) check(lines.has(`CONFIG_PACKAGE_${p}=y`), `Required selection did not resolve: CONFIG_PACKAGE_${p}=y`);
+  check(!lines.has('CONFIG_TARGET_ALL_PROFILES=y'), 'AV5 must not select all device profiles.');
+  const boards = [...lines].filter(s => /^CONFIG_TARGET_(?:DEVICE_)?zte_zx279133_DEVICE_.*=y$/.test(s));
   check(boards.length === 1, 'Expected exactly one selected board.');
   check(lines.has('CONFIG_TARGET_ROOTFS_INITRAMFS=y') === plan.initramfs, 'Initramfs selection did not resolve as requested.');
   check(lines.has(`CONFIG_VERSION_CODE="${plan.revision}"`), 'AV5 version code did not resolve.');
@@ -111,6 +151,14 @@ export function verifyConfig(config, plan) {
   check(lines.has('CONFIG_CCACHE=y') === plan.ccache && (!plan.ccache || lines.has('CONFIG_DEVEL=y')), 'AV5 ccache/DEVEL selection did not resolve.');
   check(!plan.ccache || lines.has('CONFIG_CCACHE_DIR=""'), 'AV5 compiler cache must use the shared source-root cache path.');
   check(!PROFILE.forbidden_packages.some(p => lines.has(`CONFIG_PACKAGE_${p}=y`)), 'Unexpected Full-edition package.');
+  check(lines.has('CONFIG_ZMESH_AGENT_MOD_ZWRT=y') && !lines.has('CONFIG_ZMESH_AGENT_NO_WSC=y'),
+    'Missing native ZWRT Mesh backend or standard onboarding support.');
+  const removals = `CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_${DEVICE}="${plan.excluded_packages.map(p => '-' + p).join(' ')}"`;
+  check(lines.has(removals), 'Missing exact AV5 image package exclusions.');
+  // MODULE_DEFAULT_* can keep a package at m to build an optional APK. It must
+  // never be global y or installed in this device's rootfs; manifests and the
+  // extracted filesystem are checked independently before publication.
+  for (const p of plan.excluded_packages) check(!lines.has(`CONFIG_PACKAGE_${p}=y`), 'Excluded AV5 package selected: ' + p);
 }
 export function feedLocks(text) {
   const result = [];
@@ -166,6 +214,15 @@ export function requireManifest(manifest, packages) {
   const present = new Set(manifest.split(/\r?\n/).filter(Boolean).map(s => s.split(/\s+/)[0]));
   for (const p of packages) check(present.has(p), `Requested package missing from firmware manifest: ${p}`);
 }
+export function verifyManifest(manifest, packages = [...REQUIRED, ...PROFILE.packages]) {
+  requireManifest(manifest, packages);
+  const present = new Set(manifest.split(/\r?\n/).filter(Boolean).map(s => s.split(/\s+/)[0]));
+  for (const p of [...PROFILE.excluded_packages, ...PROFILE.forbidden_packages])
+    check(!present.has(p), 'Excluded AV5 package present in firmware manifest: ' + p);
+  const allowedApps = new Set([...REQUIRED, ...PROFILE.packages].filter(p => p.startsWith('luci-app-')));
+  for (const p of present) if (p.startsWith('luci-app-'))
+    check(allowedApps.has(p), 'Unexpected AV5 web application: ' + p);
+}
 const sha256 = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 const writeJson = (file, value) => fs.writeFileSync(file, JSON.stringify(value, null, 2) + '\n');
 function main(phase) {
@@ -194,6 +251,7 @@ function main(phase) {
     if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `download_cache=${plan.download_cache}\nccache=${plan.ccache}\n`);
     writeJson(planFile, plan); fs.writeFileSync(path.join(record, 'config.seed'), seedConfig(plan));
     fs.writeFileSync(path.join(record, 'selected-packages.txt'), plan.packages.join('\n') + '\n');
+    fs.writeFileSync(path.join(record, 'excluded-packages.txt'), plan.excluded_packages.join('\n') + '\n');
     writeJson(path.join(record, 'build-provenance.json'), { started_at: new Date().toISOString(),
       official_repository: 'fxfall/ZWRT', official_branch: 'next', source_commit: process.env.SOURCE_SHA,
       trigger_event: process.env.GITHUB_EVENT_NAME, source_sync_mode: 'runner-only; no shared-branch push',
@@ -219,7 +277,7 @@ function main(phase) {
     verifyConfig(fs.readFileSync(path.join(record, 'full.config'), 'utf8'), plan);
     const packageManifest = fs.readdirSync(out).filter(n => n.includes(DEVICE) && n.endsWith('.manifest'));
     check(packageManifest.length === 1, 'Expected one device package manifest before publication.');
-    requireManifest(fs.readFileSync(path.join(out, packageManifest[0]), 'utf8'), [...REQUIRED, ...plan.packages]);
+    verifyManifest(fs.readFileSync(path.join(out, packageManifest[0]), 'utf8'), [...REQUIRED, ...plan.packages]);
     const image = verified.images.find(i => i.name.endsWith('-squashfs-sysupgrade.bin'));
     check(image, 'Verified sysupgrade image is missing.');
     const name = updateImageName(verified.metadata.version.revision, process.env.SOURCE_SHA);
@@ -259,15 +317,19 @@ function main(phase) {
   const integrity = inspectSysupgrade(image);
   check(isDeepStrictEqual(integrity.metadata, metadata), 'Embedded metadata differs from fwtool output.');
   const manifest = fs.readFileSync(path.join(target, manifestName), 'utf8');
-  requireManifest(manifest, [...REQUIRED, ...plan.packages]);
+  verifyManifest(manifest, [...REQUIRED, ...plan.packages]);
   const consistency = verifyBuildConsistency(profiles, manifest, fs.readFileSync(path.join(source, '.config'), 'utf8'), metadata, process.env.SOURCE_SHA);
   const rootFile = path.join(record, 'rootfs-check.squashfs');
+  let embeddedFeatures;
   try {
     fs.writeFileSync(rootFile, execFileSync('tar', ['-xOf', image, `sysupgrade-${DEVICE}/root`], { maxBuffer: PROFILE.ubi_bytes }));
     const embeddedUpdater = execFileSync('unsquashfs', ['-cat', rootFile, 'etc/config/fwupdate'], { encoding: 'utf8' });
     check(embeddedUpdater === updateDefaults(process.env.GITHUB_REPOSITORY), 'Embedded updater points to a wrong channel.');
     const embeddedRelease = execFileSync('unsquashfs', ['-cat', rootFile, 'etc/openwrt_release'], { encoding: 'utf8' });
     check(embeddedRelease.includes(`DISTRIB_REVISION='${plan.revision}'`), 'Installed version would differ from OTA revision.');
+    const listing = execFileSync('unsquashfs', ['-ll', rootFile], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+    const paths = listing.split(/\r?\n/).map(line => / squashfs-root\/([^ ]+)/.exec(line)?.[1]).filter(Boolean);
+    embeddedFeatures = verifyFeatureFiles(paths);
   } finally { if (fs.existsSync(rootFile)) fs.unlinkSync(rootFile); }
 
   const initramfsChecks = [];
@@ -290,6 +352,7 @@ function main(phase) {
     selected_packages_verified: plan.packages, local_patches_applied: false, device_boot_tested: false,
     offline_integrity: integrity, package_consistency: consistency, initramfs_integrity: initramfsChecks,
     embedded_update_channel_verified: true, embedded_revision_verified: true,
+    embedded_feature_files_verified: true, embedded_features: embeddedFeatures,
     compatibility_scope: { offline_structure_and_consistency: 'passed', router_sysupgrade_test: 'not_run',
       device_boot: 'not_tested', network_ports: 'not_tested', prism_runtime: 'not_tested', npu_hit: 'not_tested' } };
   writeJson(path.join(record, 'image-verification.json'), result);

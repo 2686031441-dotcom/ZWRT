@@ -23,11 +23,32 @@ publication workflow and global GitHub Latest are unchanged.
 
 ## Lite selection
 
-The official `zte_g7615av5` board defaults supply the PON, LAN, MT7916 Wi-Fi,
-calibration, FTTR/Mesh and LuCI components. The only explicit addition is
-`luci-app-fwupdate`, which pulls in `fwupdate`. Required hardware and UI packages
-are checked after configuration and against the built package manifest. Prism,
-Flowproxy, LXC, Samba and the application store are excluded from this Lite profile.
+The official `zte_g7615av5` board defaults supply PON, LAN, MT7916 Wi-Fi,
+calibration, LuCI and the native `zmesh-agent`. Configuration revision 2 follows
+the upstream removal of `zte-meshd` / `luci-app-zte-mesh`. Explicit additions are
+`luci-app-fwupdate` (with `fwupdate`) and `luci-app-zmesh` (with `zmeshd`,
+`zmeshd-ir` and `zmesh-ctl`). This retains both managed-node Mesh support and its
+web management/controller without adding unrelated applications. The native ZWRT
+agent backend and standard onboarding support remain enabled.
+
+The user requested removal of FTTR downlink management and SQM. The seed explicitly
+deselects `luci-app-zte-fttr`, `zte-fttrd`, `luci-app-zte-sqm`, `sqm-npu-policy`,
+`luci-i18n-zte-sqm-zh-cn` and the base `npu-qos` tool. This uses upstream's
+single-selected-device, per-device-rootfs configuration and its negative image
+package list. The hidden `ZTE_ZX279133_ROUTER_SQM_DEPS` otherwise forces SQM/QoS
+back to y in a global-rootfs build. No tracked upstream source patch is needed.
+`excluded_packages` and `rootfs_mode` are part of the recorded configuration digest.
+Upstream `MODULE_DEFAULT_*` may still compile an excluded optional APK at m;
+it must not be global y or installed in the AV5 image. Both the final image
+manifest and extracted filesystem enforce absence, including `/usr/sbin/npu-qos`.
+PON upstream registration/management, PPP support, the companion LAN driver and
+Wi-Fi remain required; removing FTTR does not remove the PON WAN drivers.
+
+Validation checks the resolved configuration, final package manifest and actual
+root filesystem. Mesh executables and its menu/RPC backend must exist; FTTR/SQM
+daemons and old `zte-meshd` must be absent. Prism, Flowproxy, LXC, Samba and the
+application store remain forbidden. No existing Star files or device network
+settings are changed by this profile.
 
 Edit only this directory's `profile.json` to change AV5 package additions. Bump
 `config_revision` for package or firmware configuration changes. Star keeps using

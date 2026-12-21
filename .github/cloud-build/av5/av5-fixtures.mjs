@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { rawCrc32 } from './image-integrity.mjs';
+import { PROFILE } from './build-config.mjs';
 
 // Small in-memory fixtures; no firmware is compiled or executed.
 const string = text => Buffer.from(text + '\0');
@@ -7,7 +8,7 @@ const u32 = n => { const b = Buffer.alloc(4); b.writeUInt32BE(n); return b; };
 const padded = bytes => Buffer.concat([bytes, Buffer.alloc((4 - bytes.length % 4) % 4)]);
 const board = 'zte_g7615av5';
 const metadata = () => ({ metadata_version: '1.1', compat_version: '1.0', supported_devices: ['zte,g7615av5'],
-  version: { target: 'zte/zx279133', board, revision: 'r39000+1-abcdef0111' } });
+  version: { target: 'zte/zx279133', board, revision: `r39000+${PROFILE.config_revision}-abcdef0111` } });
 function withFooter(payload, info = metadata()) {
   const data = Buffer.concat([Buffer.alloc(8), Buffer.from(JSON.stringify(info))]);
   const prefix = Buffer.concat([payload, data]), tail = Buffer.alloc(16);

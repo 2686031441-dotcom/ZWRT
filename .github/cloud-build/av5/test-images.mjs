@@ -8,7 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { metadata, withFooter, deviceTree, fit, squashfs, tar } from './av5-fixtures.mjs';
 import { inspectSysupgrade, verifyFit, verifyDeviceTree, verifyBareKernel } from './image-integrity.mjs';
-import { PROFILE, DEVICE, REQUIRED, seedConfig, updateDefaults } from './build-config.mjs';
+import { PROFILE, DEVICE, REQUIRED, REQUIRED_FEATURE_FILES, seedConfig, updateDefaults } from './build-config.mjs';
 import { verifyLocal, validateRun, WORKFLOW } from './publish.mjs';
 
 const source = 'abcdef0' + '1'.repeat(33), repo = '2686031441-dotcom/ZWRT';
@@ -61,7 +61,8 @@ test('collection, embedded channel/revision, updater preparation and independent
     fs.writeFileSync(path.join(dir, 'fixture.json'), JSON.stringify(info));
     fs.writeFileSync(path.join(bin, 'fwtool'), '#!/bin/sh\nset -eu\ncp "$GITHUB_WORKSPACE/fixture.json" "$2"\n', { mode: 0o755 });
     // Only filesystem extraction is doubled. The archive, footer, FIT and ABI checks read real fixture bytes.
-    fs.writeFileSync(path.join(mocks, 'unsquashfs'), '#!/bin/sh\nset -eu\ncase "$3" in\netc/config/fwupdate) cat "$GITHUB_WORKSPACE/embedded-updater";;\netc/openwrt_release) cat "$GITHUB_WORKSPACE/embedded-release";;\n*) exit 2;;\nesac\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(mocks, 'unsquashfs'), '#!/bin/sh\nset -eu\nif [ "$1" = "-ll" ]; then cat "$GITHUB_WORKSPACE/embedded-files"; exit; fi\ncase "$3" in\netc/config/fwupdate) cat "$GITHUB_WORKSPACE/embedded-updater";;\netc/openwrt_release) cat "$GITHUB_WORKSPACE/embedded-release";;\n*) exit 2;;\nesac\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(dir, 'embedded-files'), REQUIRED_FEATURE_FILES.map(n => '-rwxr-xr-x root/root 100 2026-12-21 00:00 squashfs-root/' + n).join('\n') + '\n');
     fs.writeFileSync(path.join(dir, 'embedded-updater'), updateDefaults(repo));
     fs.writeFileSync(path.join(dir, 'embedded-release'), "DISTRIB_REVISION='" + p.revision + "'\n");
     const prefix = 'zwrt-zte-zx279133-' + DEVICE, image = prefix + '-squashfs-sysupgrade.bin';
@@ -80,6 +81,9 @@ test('collection, embedded channel/revision, updater preparation and independent
     const checked = verifyLocal(dir, repo, run);
     assert.equal(checked.update.api_url, 'https://raw.githubusercontent.com/' + repo + '/next/.github/cloud-build/av5/channel.json');
     assert.equal(checked.report.embedded_revision_verified, true);
+    for (const directory of ['firmware', 'build-record']) fs.writeFileSync(path.join(dir, directory, 'selection.json'), JSON.stringify({ ...p, excluded_packages: [] }));
+    assert.throws(() => verifyLocal(dir, repo, run), /Wrong AV5 profile/);
+    for (const directory of ['firmware', 'build-record']) fs.writeFileSync(path.join(dir, directory, 'selection.json'), JSON.stringify(p));
     assert.deepEqual(validateRun(run, repo, run.id), ['g7615av5-lite-official-2-1', 'g7615av5-lite-build-record-2-1']);
     assert.throws(() => validateRun({ ...run, path: '.github/workflows/build-sr1010-max.yml' }, repo, run.id), /Untrusted/);
     fs.writeFileSync(path.join(dir, 'firmware', checked.update.image), 'corrupt');

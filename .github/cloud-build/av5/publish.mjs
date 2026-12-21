@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { isDeepStrictEqual } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { Github, verifyAssets } from '../safe-release.mjs';
-import { PROFILE, DEVICE, makePlan, verifyConfig, requireManifest, channelUrl, updateImageName } from './build-config.mjs';
+import { PROFILE, DEVICE, makePlan, verifyConfig, verifyManifest, channelUrl, updateImageName } from './build-config.mjs';
 import { inspectSysupgrade, verifyBuildConsistency, verifyFit } from './image-integrity.mjs';
 
 export const OWNER_MARKER = '<!-- g7615av5-lite-release-v1 -->';
@@ -44,7 +44,10 @@ export function verifyLocal(root, repository, run) {
     check(isDeepStrictEqual(load(firmware, name), load(record, name)), 'Artifact/record mismatch: ' + name);
   const expected = makePlan({ initramfs: plan.initramfs, parallel_jobs: plan.parallel_jobs, download_cache: plan.download_cache, ccache: plan.ccache });
   check(plan.device === DEVICE && plan.config_digest === expected.config_digest &&
-    plan.config_revision === PROFILE.config_revision && isDeepStrictEqual(plan.packages, expected.packages), 'Wrong AV5 profile/packages.');
+    plan.config_revision === PROFILE.config_revision && isDeepStrictEqual(plan.packages, expected.packages) &&
+    isDeepStrictEqual(plan.excluded_packages, expected.excluded_packages) &&
+    plan.mesh_stack === expected.mesh_stack && plan.mesh_backend === expected.mesh_backend && plan.rootfs_mode === expected.rootfs_mode,
+    'Wrong AV5 profile/packages.');
   check(provenance.official_repository === 'fxfall/ZWRT' && provenance.official_branch === 'next' &&
     provenance.source_sync_mode === 'runner-only; no shared-branch push' &&
     provenance.workflow_commit === run.head_sha && provenance.run_url === 'https://github.com/' + repository + '/actions/runs/' + run.id &&
@@ -55,7 +58,8 @@ export function verifyLocal(root, repository, run) {
     provenance.firmware_update.auto_check === true && provenance.firmware_update.auto_install === false, 'Wrong AV5 update channel.');
   check(report.passed === true && report.source_commit === provenance.source_commit && report.device === DEVICE &&
     report.local_patches_applied === false && report.embedded_update_channel_verified === true &&
-    report.embedded_revision_verified === true, 'Missing AV5 image verification.');
+    report.embedded_revision_verified === true && report.embedded_feature_files_verified === true,
+    'Missing AV5 image verification.');
   verifyConfig(fs.readFileSync(path.join(record, 'full.config'), 'utf8'), plan);
   for (const name of ['source-status.txt', 'tracked-source.diff'])
     check(fs.readFileSync(path.join(record, name), 'utf8').trim() === '', 'Tracked upstream source changed.');
@@ -67,7 +71,7 @@ export function verifyLocal(root, repository, run) {
   check(manifests.length === 1, 'Missing AV5 package manifest.');
   const manifest = fs.readFileSync(path.join(firmware, manifests[0]), 'utf8');
   check(manifest === fs.readFileSync(path.join(record, manifests[0]), 'utf8'), 'Package manifest differs.');
-  requireManifest(manifest, PROFILE.required_packages);
+  verifyManifest(manifest);
   verifyBuildConsistency(load(record, 'profiles.json'), manifest,
     fs.readFileSync(path.join(record, 'full.config'), 'utf8'), integrity.metadata, provenance.source_commit);
   for (const item of report.images) {
