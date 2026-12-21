@@ -47,9 +47,26 @@ test('native mac80211 Mesh onboarding is retained instead of a QWRT-only or stri
 
 test('root filesystem checks catch missing Mesh executables and removed daemons despite a valid manifest', () => {
   verifyFeatureFiles(REQUIRED_FEATURE_FILES);
+  // firewall4 legitimately provides fw3 -> fw4 as a compatibility link.
+  verifyFeatureFiles([...REQUIRED_FEATURE_FILES, 'sbin/fw3']);
   assert.throws(() => verifyFeatureFiles(REQUIRED_FEATURE_FILES.filter(n => n !== 'usr/sbin/zmesh-agent')), /ZMesh file missing/);
   for (const n of ['usr/sbin/zte-fttrd', 'usr/sbin/sqm-npu-ctl', 'usr/sbin/sqm-npu-autorate', 'usr/sbin/npu-qos'])
     assert.throws(() => verifyFeatureFiles([...REQUIRED_FEATURE_FILES, n]), /still embedded/);
   assert.throws(() => verifyManifest(manifest() + 'luci-app-prism - 1\n'), /Excluded AV5 package/);
   assert.throws(() => verifyManifest(manifest() + 'luci-app-passwall - 1\n'), /Unexpected AV5 web application/);
+});
+
+test('per-device assembly uses one firewall and one ip provider before adding device defaults', () => {
+  const p = plan(), c = config(p);
+  assert.deepEqual(p.global_packages, ['firewall4', 'ip-full']);
+  for (const name of p.global_packages) {
+    assert.ok(seedConfig(p).includes(`CONFIG_PACKAGE_${name}=y`));
+    assert.throws(() => verifyConfig(c.replaceAll(`CONFIG_PACKAGE_${name}=y`, `CONFIG_PACKAGE_${name}=m`), p), /global provider/);
+  }
+  for (const old of ['firewall', 'ip-tiny']) {
+    assert.ok(p.excluded_packages.includes(old));
+    assert.throws(() => verifyConfig(c + `CONFIG_PACKAGE_${old}=y\n`, p), /Excluded AV5 package/);
+    assert.throws(() => verifyManifest(manifest() + `${old} - 1\n`), /Excluded AV5 package/);
+  }
+  assert.throws(() => makePlan({}, {...PROFILE,global_packages:[]}), /global providers/);
 });

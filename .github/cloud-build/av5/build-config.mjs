@@ -16,12 +16,14 @@ export const REQUIRED_FEATURE_FILES = [
   'usr/lib/libzmeshd_ir.so', 'etc/config/zmesh',
   'etc/init.d/zmesh-agent', 'etc/init.d/zmeshd',
   'usr/share/luci/menu.d/luci-app-zmesh.json', 'usr/share/rpcd/ucode/luci.zmesh',
+  'usr/libexec/ip-full', 'sbin/fw4',
 ];
 export const FORBIDDEN_FEATURE_FILES = [
   'usr/sbin/zte-fttrd', 'etc/config/zte_fttr', 'etc/init.d/zte-fttrd',
   'usr/sbin/sqm-npu-ctl', 'usr/sbin/sqm-npu-autorate',
   'etc/config/sqm-npu', 'etc/init.d/sqm-npu', 'usr/sbin/zte-meshd',
   'usr/sbin/npu-qos',
+  'usr/libexec/ip-tiny',
 ];
 export function verifyFeatureFiles(paths) {
   const files = new Set(paths);
@@ -82,6 +84,11 @@ export function makePlan(inputs = {}, profile = PROFILE) {
   check(profile.rootfs_mode === 'per-device', 'AV5 requires per-device package exclusions.');
   check(Array.isArray(profile.excluded_packages), 'Missing AV5 package exclusions.');
   const excluded_packages = [...new Set(profile.excluded_packages)].sort();
+  check(Array.isArray(profile.global_packages), 'Missing AV5 provider selection.');
+  const global_packages = [...new Set(profile.global_packages)].sort();
+  check(isDeepStrictEqual(global_packages, ['firewall4', 'ip-full']) &&
+    global_packages.every(p => profile.required_packages.includes(p) && !excluded_packages.includes(p)),
+    'AV5 requires firewall4 and ip-full as global providers.');
   check(excluded_packages.every(p => /^[A-Za-z0-9][A-Za-z0-9+_.-]{0,99}$/.test(p) &&
     !packages.includes(p) && !profile.required_packages.includes(p)), 'Conflicting AV5 package exclusions.');
   check(!profile.forbidden_packages.some(p => packages.includes(p)), 'Full-edition package selected in Lite profile.');
@@ -92,10 +99,10 @@ export function makePlan(inputs = {}, profile = PROFILE) {
     required: profile.required_packages, forbidden: profile.forbidden_packages,
     layout: [profile.kernel_offset, profile.kernel_bytes, profile.ubi_offset, profile.ubi_bytes],
     channel_path: profile.channel_path, excluded_packages,
-    mesh_stack: profile.mesh_stack, mesh_backend: profile.mesh_backend, rootfs_mode: profile.rootfs_mode,
+    mesh_stack: profile.mesh_stack, mesh_backend: profile.mesh_backend, rootfs_mode: profile.rootfs_mode, global_packages,
   })).digest('hex');
   return { device: DEVICE, profile: profile.id, packages, excluded_packages,
-    mesh_stack: profile.mesh_stack, mesh_backend: profile.mesh_backend, rootfs_mode: profile.rootfs_mode,
+    mesh_stack: profile.mesh_stack, mesh_backend: profile.mesh_backend, rootfs_mode: profile.rootfs_mode, global_packages,
     config_revision: profile.config_revision, config_digest,
     initramfs: bool(inputs.initramfs, profile.initramfs), parallel_jobs,
     download_cache: bool(inputs.download_cache, profile.download_cache),
@@ -130,7 +137,7 @@ export function seedConfig(plan) {
     ...(plan.ccache ? ['CONFIG_DEVEL=y', 'CONFIG_CCACHE=y', 'CONFIG_CCACHE_DIR=""'] : ['# CONFIG_CCACHE is not set']),
     'CONFIG_ZMESH_AGENT_MOD_ZWRT=y',
     '# CONFIG_ZMESH_AGENT_MOD_QWRT is not set', '# CONFIG_ZMESH_AGENT_NO_WSC is not set',
-    ...plan.packages.map(p => `CONFIG_PACKAGE_${p}=y`),
+    ...[...new Set([...plan.packages, ...plan.global_packages])].map(p => `CONFIG_PACKAGE_${p}=y`),
     ...plan.excluded_packages.map(p => `# CONFIG_PACKAGE_${p} is not set`), ''].join('\n');
 }
 export function verifyConfig(config, plan) {
@@ -141,6 +148,8 @@ export function verifyConfig(config, plan) {
   for (const p of REQUIRED) check(lines.has(`CONFIG_PACKAGE_${p}=y`) || lines.has(`CONFIG_PACKAGE_${p}=m`),
     `Required selection did not resolve: CONFIG_PACKAGE_${p}=y/m`);
   for (const p of plan.packages) check(lines.has(`CONFIG_PACKAGE_${p}=y`), `Required selection did not resolve: CONFIG_PACKAGE_${p}=y`);
+  for (const p of plan.global_packages) check(lines.has(`CONFIG_PACKAGE_${p}=y`),
+    'AV5 global provider did not resolve: ' + p);
   check(!lines.has('CONFIG_TARGET_ALL_PROFILES=y'), 'AV5 must not select all device profiles.');
   const boards = [...lines].filter(s => /^CONFIG_TARGET_(?:DEVICE_)?zte_zx279133_DEVICE_.*=y$/.test(s));
   check(boards.length === 1, 'Expected exactly one selected board.');

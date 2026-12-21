@@ -44,6 +44,14 @@ manifest and extracted filesystem enforce absence, including `/usr/sbin/npu-qos`
 PON upstream registration/management, PPP support, the companion LAN driver and
 Wi-Fi remain required; removing FTTR does not remove the PON WAN drivers.
 
+Per-device assembly also needs explicit global providers: `firewall4` for
+`uci-firewall` and `ip-full` for `ip`. Otherwise LuCI/WireGuard's virtual
+dependencies can pull global `firewall` and `ip-tiny` while the device defaults
+later add `firewall4` and `ip-full`, causing APK installation conflicts.
+`global_packages` records and selects the existing official full providers;
+the conflicting alternatives are excluded from the AV5 image. These are base
+network tools, not additional web applications or changes to Star.
+
 Validation checks the resolved configuration, final package manifest and actual
 root filesystem. Mesh executables and its menu/RPC backend must exist; FTTR/SQM
 daemons and old `zte-meshd` must be absent. Prism, Flowproxy, LXC, Samba and the

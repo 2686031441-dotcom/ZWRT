@@ -46,7 +46,8 @@ export function verifyLocal(root, repository, run) {
   check(plan.device === DEVICE && plan.config_digest === expected.config_digest &&
     plan.config_revision === PROFILE.config_revision && isDeepStrictEqual(plan.packages, expected.packages) &&
     isDeepStrictEqual(plan.excluded_packages, expected.excluded_packages) &&
-    plan.mesh_stack === expected.mesh_stack && plan.mesh_backend === expected.mesh_backend && plan.rootfs_mode === expected.rootfs_mode,
+    plan.mesh_stack === expected.mesh_stack && plan.mesh_backend === expected.mesh_backend && plan.rootfs_mode === expected.rootfs_mode &&
+    isDeepStrictEqual(plan.global_packages, expected.global_packages),
     'Wrong AV5 profile/packages.');
   check(provenance.official_repository === 'fxfall/ZWRT' && provenance.official_branch === 'next' &&
     provenance.source_sync_mode === 'runner-only; no shared-branch push' &&

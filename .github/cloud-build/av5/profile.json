@@ -18,13 +18,19 @@
   "mesh_stack": "zmesh",
   "mesh_backend": "zwrt",
   "rootfs_mode": "per-device",
+  "global_packages": [
+    "firewall4",
+    "ip-full"
+  ],
   "excluded_packages": [
     "luci-app-zte-fttr",
     "zte-fttrd",
     "luci-app-zte-sqm",
     "luci-i18n-zte-sqm-zh-cn",
     "sqm-npu-policy",
-    "npu-qos"
+    "npu-qos",
+    "firewall",
+    "ip-tiny"
   ],
   "required_packages": [
     "kmod-zte-npu",
@@ -53,6 +59,8 @@
     "luci-app-cpufreq",
     "luci-app-firewall",
     "luci-app-package-manager",
+    "firewall4",
+    "ip-full",
     "luci-app-fwupdate",
     "fwupdate"
   ],
