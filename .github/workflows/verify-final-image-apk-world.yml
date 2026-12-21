@@ -1,0 +1,31 @@
+name: Verify final-image APK root state (SR1010 and AV5)
+on:
+  push:
+    branches: ['verify/final-image-apk-world-20261222']
+permissions:
+  contents: read
+jobs:
+  validation:
+    name: Validate both APK readers without compiling firmware or publishing
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 3
+          sparse-checkout: |
+            .github/cloud-build
+            .github/verification
+            .github/workflows
+          persist-credentials: false
+      - name: Install host tools in the disposable runner
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends squashfs-tools meson ninja-build build-essential pkg-config libssl-dev zlib1g-dev zstd patch ccache
+      - name: Validate all Star and AV5 build and publication controls
+        run: |
+          for s in .github/cloud-build/*.sh .github/cloud-build/av5/*.sh .github/verification/verify-final-image-apk-world.sh; do bash -n "$s"; done
+          node --test .github/cloud-build/test-*.mjs .github/cloud-build/av5/test-*.mjs
+          bash .github/cloud-build/test-ccache-smoke.sh
+      - name: Reproduce with real OpenWrt APK 3.0.5 and real SquashFS, then verify both fixes
+        run: bash .github/verification/verify-final-image-apk-world.sh
