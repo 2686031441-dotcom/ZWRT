@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { inspectSysupgrade, verifyBuildConsistency, verifyFit } from './image-integrity.mjs';
+import { imagePackageManifest, verifyImageManifestEvidence } from './image-package-manifest.mjs';
 
 export const PROFILE = JSON.parse(fs.readFileSync(new URL('./profile.json', import.meta.url), 'utf8'));
 export const FEATURES = {
@@ -35,7 +36,7 @@ export const DEVICE = 'zte_g7615av5';
 // Resolve only this profile's exact official outputs. Do not glob the first
 // sysupgrade image: another board or a stale prefix can share the target folder.
 const prefixes = ['zwrt', 'immortalwrt'].map(dist => `${dist}-zte-zx279133-${DEVICE}`);
-export function resolveBuildOutputs(profiles, names, initramfs) {
+export function resolveBuildOutputs(profiles, names, initramfs, manifestFromImage = false) {
   const profile = profiles?.profiles?.[DEVICE];
   check(profiles?.target === 'zte/zx279133' && Array.isArray(profile?.supported_devices) &&
     profile.supported_devices.includes('zte,g7615av5'), 'Wrong target or device in profiles.json.');
@@ -56,7 +57,7 @@ export function resolveBuildOutputs(profiles, names, initramfs) {
   const imageName = select('-squashfs-sysupgrade.bin', 'sysupgrade', 'squashfs');
   const selectedImages = [imageName];
   if (initramfs) selectedImages.push(select('-initramfs.itb', 'kernel', 'initramfs'));
-  return { imageName, selectedImages, manifestName: select('.manifest') };
+  return { imageName, selectedImages, manifestName: manifestFromImage ? prefix + '.manifest' : select('.manifest') };
 }
 export function updateImageName(revision, sourceSha) {
   const match = /^r([0-9]+)(?:\+([0-9]+))?-([0-9a-f]{7,40})$/.exec(revision ?? '');
@@ -286,9 +287,11 @@ function main(phase) {
     verifyConfig(fs.readFileSync(path.join(record, 'full.config'), 'utf8'), plan);
     const packageManifest = fs.readdirSync(out).filter(n => n.includes(DEVICE) && n.endsWith('.manifest'));
     check(packageManifest.length === 1, 'Expected one device package manifest before publication.');
-    verifyManifest(fs.readFileSync(path.join(out, packageManifest[0]), 'utf8'), [...REQUIRED, ...plan.packages]);
+    const manifest = fs.readFileSync(path.join(out, packageManifest[0]), 'utf8');
+    verifyManifest(manifest, [...REQUIRED, ...plan.packages]);
     const image = verified.images.find(i => i.name.endsWith('-squashfs-sysupgrade.bin'));
     check(image, 'Verified sysupgrade image is missing.');
+    verifyImageManifestEvidence(verified.image_package_manifest, image, manifest);
     const name = updateImageName(verified.metadata.version.revision, process.env.SOURCE_SHA);
     const original = path.join(out, image.name);
     check(sha256(original) === image.sha256, 'Verified image changed before publication.');
@@ -310,8 +313,8 @@ function main(phase) {
   check(phase === 'verify-images', 'Unknown phase.');
   const target = path.join(source, 'bin/targets/zte/zx279133');
   const profiles = JSON.parse(fs.readFileSync(path.join(target, 'profiles.json'), 'utf8'));
-  const { imageName, manifestName, selectedImages } = resolveBuildOutputs(profiles, fs.readdirSync(target), plan.initramfs);
-  for (const file of [...selectedImages, manifestName]) {
+  const { imageName, manifestName, selectedImages } = resolveBuildOutputs(profiles, fs.readdirSync(target), plan.initramfs, true);
+  for (const file of selectedImages) {
     const stat = fs.lstatSync(path.join(target, file));
     check(stat.isFile() && stat.size > 0, 'Expected a non-empty regular file: ' + file);
   }
@@ -325,8 +328,12 @@ function main(phase) {
   const sizes = verifyPartitionSizes(readTarEntries(image));
   const integrity = inspectSysupgrade(image);
   check(isDeepStrictEqual(integrity.metadata, metadata), 'Embedded metadata differs from fwtool output.');
-  const manifest = fs.readFileSync(path.join(target, manifestName), 'utf8');
+  // Multi-profile builds emit only a generic root.orig manifest. Derive the
+  // AV5 manifest from this exact final image, after device exclusions apply.
+  const extracted = imagePackageManifest(image, source);
+  const manifest = extracted.manifest;
   verifyManifest(manifest, [...REQUIRED, ...plan.packages]);
+  fs.writeFileSync(path.join(target, manifestName), manifest);
   const consistency = verifyBuildConsistency(profiles, manifest, fs.readFileSync(path.join(source, '.config'), 'utf8'), metadata, process.env.SOURCE_SHA);
   const rootFile = path.join(record, 'rootfs-check.squashfs');
   let embeddedFeatures;
@@ -358,6 +365,7 @@ function main(phase) {
     if (fs.existsSync(path.join(target, n))) fs.copyFileSync(path.join(target, n), path.join(record, n));
   fs.copyFileSync(path.join(target, manifestName), path.join(out, manifestName));
   const result = { passed: true, source_commit: process.env.SOURCE_SHA, device: DEVICE, metadata, sizes, images: hashes,
+    image_package_manifest: extracted.evidence,
     selected_packages_verified: plan.packages, local_patches_applied: false, device_boot_tested: false,
     offline_integrity: integrity, package_consistency: consistency, initramfs_integrity: initramfsChecks,
     embedded_update_channel_verified: true, embedded_revision_verified: true,

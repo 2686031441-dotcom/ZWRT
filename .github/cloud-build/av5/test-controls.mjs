@@ -101,6 +101,8 @@ test('output selection cannot select Star or a stale second image prefix', () =>
       { name: names[1], type: 'kernel', filesystem: 'initramfs' },
     ] } } };
   assert.equal(resolveBuildOutputs(profiles, names, true).imageName, names[0]);
+  assert.deepEqual(resolveBuildOutputs(profiles, [...names.slice(0, 2), 'zwrt-zte-zx279133.manifest'], true, true),
+    { imageName: names[0], selectedImages: names.slice(0, 2), manifestName: prefix + '.manifest' });
   assert.throws(() => resolveBuildOutputs(profiles, names.slice(1), true), /exactly one/);
   assert.throws(() => resolveBuildOutputs(profiles, [...names, names[0].replace('zwrt-', 'immortalwrt-')], true), /exactly one/);
   assert.throws(() => verifyMetadata({ version: { target: 'zte/zx279133', board: 'zte_zx279133-sr1010-max' }, supported_devices: ['zte,zx279133-sr1010-max'] }), /compatible/);

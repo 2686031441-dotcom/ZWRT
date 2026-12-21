@@ -52,6 +52,15 @@ later add `firewall4` and `ip-full`, causing APK installation conflicts.
 the conflicting alternatives are excluded from the AV5 image. These are base
 network tools, not additional web applications or changes to Star.
 
+Per-device builds emit a generic manifest for `root.orig`; it is not the final
+AV5 package set. Collection reads the APK database from the verified AV5
+sysupgrade SquashFS and uses the build's host APK tool in read-only, offline
+mode to produce the device manifest. It never renames the generic manifest.
+The verification report binds the manifest hash to the exact image hash, and
+preparation and publication check this binding along with all Lite exclusions.
+This prevents both the missing device-manifest failure and falsely reporting
+globally built optional packages as installed in the firmware.
+
 Validation checks the resolved configuration, final package manifest and actual
 root filesystem. Mesh executables and its menu/RPC backend must exist; FTTR/SQM
 daemons and old `zte-meshd` must be absent. Prism, Flowproxy, LXC, Samba and the

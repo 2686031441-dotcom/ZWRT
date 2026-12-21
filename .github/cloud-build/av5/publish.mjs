@@ -9,6 +9,7 @@ import { pathToFileURL } from 'node:url';
 import { Github, verifyAssets } from '../safe-release.mjs';
 import { PROFILE, DEVICE, makePlan, verifyConfig, verifyManifest, channelUrl, updateImageName } from './build-config.mjs';
 import { inspectSysupgrade, verifyBuildConsistency, verifyFit } from './image-integrity.mjs';
+import { verifyImageManifestEvidence } from './image-package-manifest.mjs';
 
 export const OWNER_MARKER = '<!-- g7615av5-lite-release-v1 -->';
 export const WORKFLOW = '.github/workflows/build-g7615av5-lite.yml';
@@ -73,6 +74,7 @@ export function verifyLocal(root, repository, run) {
   const manifest = fs.readFileSync(path.join(firmware, manifests[0]), 'utf8');
   check(manifest === fs.readFileSync(path.join(record, manifests[0]), 'utf8'), 'Package manifest differs.');
   verifyManifest(manifest);
+  verifyImageManifestEvidence(report.image_package_manifest, original, manifest);
   verifyBuildConsistency(load(record, 'profiles.json'), manifest,
     fs.readFileSync(path.join(record, 'full.config'), 'utf8'), integrity.metadata, provenance.source_commit);
   for (const item of report.images) {
