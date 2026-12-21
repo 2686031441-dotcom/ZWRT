@@ -1,89 +1,90 @@
-name: Dispatch authorized AV5 Lite and SR1010 Max official builds
+name: Start verified AV5 official publisher once
 on:
   push:
     branches: ['verify/full-apk-world-20261222']
 permissions: {}
 concurrency:
-  group: dispatch-official-apk-world-20261222
+  group: dispatch-av5-official-publisher-50781942136
   cancel-in-progress: false
 jobs:
   dispatch:
     if: >-
       github.repository == '2686031441-dotcom/ZWRT' && github.repository_id == '1483468140' &&
-      github.ref == 'refs/heads/verify/full-apk-world-20261222' && github.event.created == false &&
-      github.event.before == '4975491eccf6d560e2d1d1e33f409ee720ac2e93' && github.run_attempt == '1'
+      github.ref == 'refs/heads/verify/full-apk-world-20261222' && github.event.before == 'a9b42e44a1982e1dc04d2d49b69e61994af80f59' &&
+      github.event.created == false && github.run_attempt == '1'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       actions: write
       contents: read
     steps:
-      - name: Dispatch only the reviewed official build workflows through their original gates
+      - name: Start only the normal existing AV5 publication workflow after verifying exact eligibility
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           node - <<'NODE'
           'use strict';
-          const fs = require('node:fs');
-          const assert = require('node:assert/strict');
-          const repository = "2686031441-dotcom/ZWRT", repositoryID = 1483468140;
-          const driver = ".github/workflows/dispatch-isolated-apk-world-builds.yml", driverRef = "refs/heads/verify/full-apk-world-20261222";
-          const previous = "4975491eccf6d560e2d1d1e33f409ee720ac2e93", expectedNext = "c33f8b9f7a53d84df224af40283f4d7c1d7fab16";
-          const targets = [{"id":460203700,"path":".github/workflows/build-g7615av5-lite.yml","name":"Build G7615AV5 Lite - Official","blob":"09160214032180367e3d122829fcc53c3ef9708c","inputs":{"confirm_build":"true","initramfs":"false","parallel_jobs":"4","download_cache":"true","ccache":"true"}},{"id":460203701,"path":".github/workflows/publish-g7615av5-lite.yml","name":"Publish verified G7615AV5 Lite firmware","blob":"c154da966046e5e56c36f0933dda7a8af9f53afe"},{"id":441556064,"path":".github/workflows/build-sr1010-max.yml","name":"Build SR1010 Max - Official","blob":"5b57c8316dba5268b580f1292e276badbeab829e","inputs":{"mwan3":"false","upnp":"false","iptv":"false","lxc":"false","extra_packages":"","initramfs":"true","parallel_jobs":"4","download_cache":"true","ccache":"true"}},{"id":457389654,"path":".github/workflows/publish-sr1010-max.yml","name":"Publish verified SR1010 Max firmware","blob":"61acb8edae3632105795a312ddea9600d48da1f4"}];
-          const env = process.env, event = JSON.parse(fs.readFileSync(env.GITHUB_EVENT_PATH, 'utf8'));
-          assert(env.GITHUB_REPOSITORY === repository && env.GITHUB_REPOSITORY_ID === String(repositoryID) &&
-            env.GITHUB_EVENT_NAME === 'push' && env.GITHUB_RUN_ATTEMPT === '1' && env.GITHUB_REF === driverRef &&
-            env.GITHUB_WORKFLOW_REF === repository + '/' + driver + '@' + driverRef, 'Wrong dispatcher identity.');
-          assert(event.repository.id === repositoryID && event.repository.full_name === repository && event.ref === driverRef &&
-            event.created === false && event.deleted === false && event.forced === false && event.before === previous &&
-            event.after === env.GITHUB_SHA && /^[0-9a-f]{40}$/.test(env.GITHUB_SHA), 'Wrong dispatcher event.');
-          assert(env.GH_TOKEN, 'No ephemeral repository-scoped GitHub Actions token.');
-          const headers = { Accept: 'application/vnd.github+json', 'Content-Type': 'application/json',
-            'X-GitHub-Api-Version': '2022-11-28', Authorization: 'Bearer ' + env.GH_TOKEN,
-            'User-Agent': 'zwrt-official-build-dispatch' };
-          const api = 'https://api.github.com/repos/' + repository;
-          async function req(endpoint, body) {
-            return fetch(api + endpoint, { method: body ? 'POST' : 'GET', headers, redirect: 'error',
-              signal: AbortSignal.timeout(20000), ...(body ? { body: JSON.stringify(body) } : {}) });
+          const fs=require('node:fs'), a=require('node:assert/strict');
+          const d={"repo":"2686031441-dotcom/ZWRT","repoId":1483468140,"ref":"refs/heads/verify/full-apk-world-20261222","path":".github/workflows/dispatch-isolated-apk-world-builds.yml","prev":"a9b42e44a1982e1dc04d2d49b69e61994af80f59","cur":"66cc098bd7f68fc173a468295ac70260bdd6b76e","publisher":{"id":460203701,"path":".github/workflows/publish-g7615av5-lite.yml","name":"Publish verified G7615AV5 Lite firmware","blob":"c154da966046e5e56c36f0933dda7a8af9f53afe"},"source":50781942136,"sourceHead":"c33f8b9f7a53d84df224af40283f4d7c1d7fab16","sourceNumber":9,"attempt":1,"expectedAv5Tag":"g7615av5-lite-next-50781942136-1","priorAv5Id":489168614,"priorAv5Tag":"g7615av5-lite-next-50492337453-1","files":[{"id":17435333410,"digest":"sha256:441539718cfe408e879299d61c55c1f5a2bb930e106925b9dab53e7efe4d1561","size_in_bytes":2500557,"name":"g7615av5-lite-build-record-9-1"},{"id":17435019522,"digest":"sha256:b4b07e08f3d28495f19c132f298a278a0d5acb2674b65f7f4d247bcbe7b636c5","size_in_bytes":37762489,"name":"g7615av5-lite-official-9-1"}]};
+          const e=process.env, event=JSON.parse(fs.readFileSync(e.GITHUB_EVENT_PATH,'utf8'));
+          a(e.GITHUB_REPOSITORY===d.repo && e.GITHUB_REPOSITORY_ID===String(d.repoId)
+           && e.GITHUB_EVENT_NAME==='push' && e.GITHUB_REF===d.ref && e.GITHUB_RUN_ATTEMPT==='1'
+           && e.GITHUB_WORKFLOW_REF===d.repo+'/'+d.path+'@'+d.ref, 'Wrong driver context.');
+          a(event.repository.id===d.repoId && event.ref===d.ref && event.before===d.prev && event.after===e.GITHUB_SHA
+           && /^[0-9a-f]{40}$/.test(e.GITHUB_SHA) && event.created===false && event.deleted===false && event.forced===false,
+           'This authorization is tied to a single exact push.');
+          a(e.GH_TOKEN,'Missing GitHub Actions token.');
+          const base='https://api.github.com/repos/'+d.repo;
+          async function req(path, body){
+           return fetch(base+path,{method:body?'POST':'GET',redirect:'error',signal:AbortSignal.timeout(20000),
+           headers:{Accept:'application/vnd.github+json','Content-Type':'application/json',
+           'X-GitHub-Api-Version':'2022-11-28',Authorization:'Bearer '+e.GH_TOKEN,
+           'User-Agent':'zwrt-verified-av5-publisher-dispatch'},...(body?{body:JSON.stringify(body)}:{})});
           }
-          async function get(endpoint) {
-            const r = await req(endpoint);
-            assert(r.status === 200, 'GET '+endpoint+' returned '+r.status+'; no dispatch.');
-            return r.json();
+          async function get(path){const r=await req(path);a(r.status===200,'GET '+path+' returned '+r.status+'. Stop.');return r.json();}
+          async function expectNext(){
+           a.equal((await get('/git/ref/heads/next')).object.sha,d.cur,'Fork next changed; stop before dispatch.');
           }
-          async function expectNext() {
-            assert.equal((await get('/git/ref/heads/next')).object.sha, expectedNext, 'Fork next changed. Stop.');
+          async function checkPublisher(){
+           const rows=(await get('/actions/workflows/'+d.publisher.id+'/runs?branch=next&per_page=30')).workflow_runs;
+           a(Array.isArray(rows)&&rows.every(x=>x.status==='completed'&&Date.parse(x.created_at)<Date.parse(e.SOURCE_START)), 'An official publisher is active or has already handled this build window.');
+           for(const ep of ['/releases/tags/'+d.expectedAv5Tag,'/git/ref/tags/'+d.expectedAv5Tag]){
+            const q=await req(ep);
+            a.equal(q.status,404,'Expected release/tag is not safely absent (HTTP '+q.status+'). Stop.');
+           }
           }
-          async function checkNoRun(target) {
-            const r = await get('/actions/workflows/' + target.id + '/runs?branch=next&per_page=30');
-            assert(Array.isArray(r.workflow_runs), 'No workflow runs evidence.');
-            assert(r.workflow_runs.every(x => x.status === 'completed'), 'Official job already active: ' + target.path + '. Stop.');
+          async function main(){
+           const info=await get('');
+           a(info.id===d.repoId && info.full_name===d.repo && info.default_branch==='next','Wrong repository/default.');
+           a.equal((await get('/git/ref/heads/'+d.ref.slice(11))).object.sha,e.GITHUB_SHA,'Driver moved.');
+           await expectNext();
+           const [meta,file,run,ar,head,channel]=await Promise.all([
+            get('/actions/workflows/'+d.publisher.id),get('/contents/'+d.publisher.path+'?ref='+d.cur),
+            get('/actions/runs/'+d.source),get('/actions/runs/'+d.source+'/artifacts?per_page=100'),
+            get('/releases/latest'),get('/contents/.github/cloud-build/av5/channel.json?ref='+d.cur)]);
+           a(meta.state==='active'&&meta.name===d.publisher.name&&meta.path===d.publisher.path&&
+              file.path===d.publisher.path&&file.sha===d.publisher.blob,'Original publisher workflow changed.');
+           a(run.id===d.source&&run.run_number===d.sourceNumber&&run.run_attempt===d.attempt&&
+              run.head_sha===d.sourceHead&&run.head_branch==='next'&&run.repository?.full_name===d.repo&&
+              run.head_repository?.full_name===d.repo&&run.event==='workflow_dispatch'&&
+              run.path==='.github/workflows/build-g7615av5-lite.yml'&&run.status==='completed'&&run.conclusion==='success',
+              'Exact original build no longer matches authorized verified success.');
+           a(Number.isFinite(Date.parse(run.updated_at))&&Date.now()-Date.parse(run.updated_at)>=300000,
+             'Allow five minutes for automatic workflow_run before any manual dispatch.');
+           e.SOURCE_START=run.created_at;
+           a(Array.isArray(ar.artifacts)&&ar.artifacts.length===d.files.length&&d.files.every(f=>ar.artifacts.some(
+             b=>f.id===b.id&&f.digest===b.digest&&f.name===b.name&&f.size_in_bytes===b.size_in_bytes&&!b.expired)),
+             'Authenticated build artifacts changed or expired.');
+           a(!head.draft&&!head.prerelease&&/^sr1010-max-next-[0-9]+-[0-9]+$/.test(head.tag_name),
+             'Star must still own public Latest.');
+           const c=JSON.parse(Buffer.from(channel.content,'base64').toString('utf8'));
+           a(c.av5?.repository===d.repo&&c.av5.device==='zte_g7615av5'&&
+             c.id===d.priorAv5Id&&c.tag_name===d.priorAv5Tag,'AV5 channel moved. Never publish twice.');
+           await checkPublisher();
+           await expectNext();
+           const r=await req('/actions/workflows/'+d.publisher.id+'/dispatches',{ref:'next',inputs:{run_id:String(d.source)}});
+           a([200,204].includes(r.status),'Official AV5 publisher dispatch returned '+r.status+'; never retry automatically.');
+           console.log('Accepted only official AV5 publish verification for existing run '+d.source+' (HTTP '+r.status+'). No build was requested.');
           }
-          async function main() {
-            const info = await get('');
-            assert(info.id === repositoryID && info.default_branch === 'next' && info.full_name === repository,
-              'Wrong default branch or repository.');
-            assert.equal((await get('/git/ref/heads/' + driverRef.slice(11))).object.sha, env.GITHUB_SHA, 'Driver moved.');
-            await expectNext();
-            for (const target of targets) {
-              const [metadata, file] = await Promise.all([
-                get('/actions/workflows/'+target.id), get('/contents/'+target.path+'?ref='+expectedNext) ]);
-              assert(metadata.state === 'active' && metadata.path === target.path && metadata.name === target.name &&
-                file.sha === target.blob && file.path === target.path, 'Official workflow changed: '+target.path+'. Stop.');
-            }
-            for (const target of targets) await checkNoRun(target);
-            for (let index = 0; index < targets.length; index += 2) {
-              const [target, publisher] = targets.slice(index, index+2);
-              assert(target.inputs && !publisher.inputs, 'Only build workflows may be dispatched.');
-              await expectNext();
-              await checkNoRun(target);
-              await checkNoRun(publisher);
-              const r = await req('/actions/workflows/' + target.id + '/dispatches', { ref: 'next', inputs: target.inputs });
-              assert([200, 204].includes(r.status), 'Dispatch '+target.path+' returned '+r.status+'; never retry automatically.');
-              const detail = r.status===200 ? await r.json() : null;
-              console.log('Accepted official build workflow_dispatch '+target.path+' on next @ '+expectedNext+
-                ' (HTTP '+r.status+')'+(detail?.workflow_run_id ? ' run '+detail.workflow_run_id : ''));
-            }
-          }
-          main().catch(error => { console.error(error.message); process.exitCode = 1; });
+          main().catch(err=>{console.error(err.message);process.exitCode=1;});
           NODE
