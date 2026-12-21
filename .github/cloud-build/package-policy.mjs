@@ -2,6 +2,10 @@ import { isDeepStrictEqual } from 'node:util';
 
 export const PACKAGE_POLICY = 'sr1010-no-sqm-wireguard-userspace-v1';
 export const MANDATORY_PACKAGES = ['luci-app-fwupdate', 'luci-app-prism'];
+// Select the existing device defaults globally too, so virtual dependencies
+// cannot resolve to conflicting legacy providers before rootfs assembly.
+export const GLOBAL_PROVIDERS = ['firewall4', 'ip-full'];
+export const CONFLICTING_PROVIDERS = ['firewall', 'ip-tiny'];
 export const EXCLUDED_PACKAGES = [
   'luci-app-zte-sqm', 'luci-i18n-zte-sqm-zh-cn', 'luci-proto-wireguard',
   'npu-qos', 'sqm-npu-policy', 'wireguard-tools',
@@ -10,15 +14,15 @@ export const EXCLUDED_PACKAGES = [
 // Keep that kernel dependency; omit only the WireGuard user-facing stack.
 export const REQUIRED_PACKAGES = ['kmod-zte-npu', 'kmod-zte-fnoffload', 'kmod-npu-tun', 'kmod-zte-rtl8372n',
   'zte-core', 'kmod-wireguard', 'kmod-usb-storage', 'kmod-usb-storage-uas',
-  'automount', 'block-mount', 'openssh-sftp-server', 'kmod-ip6-tunnel'];
-const LEGACY_REQUIRED = REQUIRED_PACKAGES.filter(p => p !== 'zte-core')
+  'automount', 'block-mount', 'openssh-sftp-server', 'kmod-ip6-tunnel', ...GLOBAL_PROVIDERS];
+const LEGACY_REQUIRED = REQUIRED_PACKAGES.filter(p => p !== 'zte-core' && !GLOBAL_PROVIDERS.includes(p))
   .concat(['wireguard-tools', 'luci-proto-wireguard']);
 const DEVICE = 'zte_zxslc-sr1010-max';
 export const DEVICE_PACKAGES_SYMBOL = `CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_${DEVICE}`;
 const check = (ok, message) => { if (!ok) throw new Error(message); };
 
 export function isExcludedPackage(name) {
-  return EXCLUDED_PACKAGES.includes(name) ||
+  return EXCLUDED_PACKAGES.includes(name) || CONFLICTING_PROVIDERS.includes(name) ||
     /^luci-i18n-(?:zte-sqm|sqm|(?:proto-)?wireguard)-/.test(name) ||
     /^(?:luci-app-sqm|sqm-scripts(?:-.+)?|luci-app-wireguard|wireguard(?:-.+)?)$/.test(name);
 }
@@ -37,7 +41,7 @@ export function targetConfigLines(plan) {
   const installed = [...new Set([...REQUIRED_PACKAGES, ...plan.packages])].sort();
   return ['CONFIG_TARGET_MULTI_PROFILE=y', '# CONFIG_TARGET_ALL_PROFILES is not set',
     'CONFIG_TARGET_PER_DEVICE_ROOTFS=y', `CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_${DEVICE}=y`,
-    `${DEVICE_PACKAGES_SYMBOL}="${[...installed, ...EXCLUDED_PACKAGES.map(p => '-' + p)].join(' ')}"`];
+    `${DEVICE_PACKAGES_SYMBOL}="${[...installed, ...[...EXCLUDED_PACKAGES, ...CONFLICTING_PROVIDERS].map(p => '-' + p)].join(' ')}"`];
 }
 export function verifyPackageManifest(manifest, plan) {
   const policy = packagePolicy(plan);

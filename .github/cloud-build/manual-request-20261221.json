@@ -1,0 +1,31 @@
+{
+  "requested_on": "2026-12-21",
+  "purpose": "Verify SR1010 MAX image build after removal of SQM, npu-qos and WireGuard userspace; independent of the running AV5 build",
+  "observed_official_commit": "26a493eaf4e02ee291fec9e7e2356ee6c171f5ba",
+  "source_resolution": "The existing sync job freezes the latest official next commit at run start",
+  "selection": {
+    "package_policy": "sr1010-no-sqm-wireguard-userspace-v1",
+    "prism": true,
+    "mwan3": false,
+    "upnp": false,
+    "iptv": false,
+    "fwupdate": true,
+    "lxc": false,
+    "extra_packages": "",
+    "initramfs": true,
+    "parallel_jobs": "4",
+    "download_cache": true,
+    "ccache": true
+  },
+  "base_providers": [
+    "firewall4",
+    "ip-full"
+  ],
+  "conflicting_providers_excluded": [
+    "firewall",
+    "ip-tiny"
+  ],
+  "local_runtime_patches": false,
+  "live_router_changes": false,
+  "device_flash": "No automatic flash; user confirms in router updater"
+}

@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { inspectSysupgrade, verifyBuildConsistency, verifyFit } from './image-integrity.mjs';
 import { PACKAGE_POLICY, MANDATORY_PACKAGES, EXCLUDED_PACKAGES, packagePolicy, targetConfigLines,
-  isExcludedPackage, verifyPackageManifest, packageVerification, verifyPackageReport } from './package-policy.mjs';
+  CONFLICTING_PROVIDERS, isExcludedPackage, verifyPackageManifest, packageVerification, verifyPackageReport } from './package-policy.mjs';
 
 export const FEATURES = {
   prism: ['luci-app-prism'], mwan3: ['luci-app-mwan3'], upnp: ['luci-app-upnp'],
@@ -80,7 +80,9 @@ export function seedConfig(plan) {
   return ['CONFIG_TARGET_zte=y', 'CONFIG_TARGET_zte_zx279133=y', ...targetConfigLines(plan),
     ...(plan.initramfs ? ['CONFIG_TARGET_ROOTFS_INITRAMFS=y'] : ['# CONFIG_TARGET_ROOTFS_INITRAMFS is not set']),
     ...(plan.ccache ? ['CONFIG_DEVEL=y', 'CONFIG_CCACHE=y', 'CONFIG_CCACHE_DIR=""'] : ['# CONFIG_CCACHE is not set']),
-    ...plan.packages.map(p => `CONFIG_PACKAGE_${p}=y`), ''].join('\n');
+    ...[...new Set([...(packagePolicy(plan).legacy ? [] : packagePolicy(plan).required), ...plan.packages])]
+      .map(p => `CONFIG_PACKAGE_${p}=y`),
+    ...(packagePolicy(plan).legacy ? [] : CONFLICTING_PROVIDERS.map(p => `# CONFIG_PACKAGE_${p} is not set`)), ''].join('\n');
 }
 export function verifyConfig(config, plan) {
   const lines = new Set(config.split(/\r?\n/));
@@ -93,6 +95,8 @@ export function verifyConfig(config, plan) {
   } else if (plan.ccache === false) check(!lines.has('CONFIG_CCACHE=y'), 'Compiler cache was explicitly disabled.');
   const boards = [...lines].filter(s => /^CONFIG_TARGET_(?:DEVICE_)?zte_zx279133_DEVICE_.*=y$/.test(s));
   check(boards.length === 1, 'Expected exactly one selected board.');
+  if (!packagePolicy(plan).legacy) for (const p of CONFLICTING_PROVIDERS)
+    check(!lines.has(`CONFIG_PACKAGE_${p}=y`), 'Conflicting global provider selected: ' + p);
   check(lines.has('CONFIG_TARGET_ROOTFS_INITRAMFS=y') === plan.initramfs, 'Initramfs selection did not resolve as requested.');
 }
 export function feedLocks(text) {

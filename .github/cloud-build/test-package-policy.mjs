@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { makePlan, seedConfig, verifyConfig } from './build-config.mjs';
 import { PACKAGE_POLICY, MANDATORY_PACKAGES, EXCLUDED_PACKAGES, REQUIRED_PACKAGES, DEVICE_PACKAGES_SYMBOL,
+  GLOBAL_PROVIDERS, CONFLICTING_PROVIDERS,
   packagePolicy, verifyPackageManifest, packageVerification, verifyPackageReport } from './package-policy.mjs';
 
 const resolved = plan => seedConfig(plan) + [...REQUIRED_PACKAGES].map(p => `CONFIG_PACKAGE_${p}=y`).join('\n');
@@ -46,6 +47,22 @@ test('Every excluded package is rejected in the final image manifest', () => {
   for (const p of ['kmod-zte-npu', 'kmod-zte-fnoffload', 'kmod-npu-tun', 'zte-core',
     'kmod-wireguard', ...MANDATORY_PACKAGES])
     assert.throws(() => verifyPackageManifest(clean.split('\n').filter(l => !l.startsWith(p + ' ')).join('\n'), plan), /missing/);
+});
+
+test('Per-device rootfs selects full providers globally before virtual dependencies resolve', () => {
+  const plan = makePlan({}), config = seedConfig(plan);
+  verifyConfig(config, plan);
+  for (const p of REQUIRED_PACKAGES) assert.ok(config.includes(`CONFIG_PACKAGE_${p}=y\n`));
+  for (const p of GLOBAL_PROVIDERS) {
+    assert.throws(() => verifyConfig(config.replaceAll(`CONFIG_PACKAGE_${p}=y`, `CONFIG_PACKAGE_${p}=m`), plan), /Required selection/);
+    assert.throws(() => verifyPackageManifest(manifest(plan).split('\n').filter(l => !l.startsWith(p + ' ')).join('\n'), plan), /missing/);
+  }
+  for (const p of CONFLICTING_PROVIDERS) {
+    assert.throws(() => makePlan({extra_packages:p}));
+    assert.throws(() => verifyConfig(config + `\nCONFIG_PACKAGE_${p}=y\n`, plan), /Conflicting global provider/);
+    assert.throws(() => verifyPackageManifest(manifest(plan) + `\n${p} - 1`, plan), /Excluded package/);
+    assert.ok(config.includes('-' + p));
+  }
 });
 test('Plan and verification metadata cannot silently lose exclusions', () => {
   const plan = makePlan({}), report = packageVerification(plan);

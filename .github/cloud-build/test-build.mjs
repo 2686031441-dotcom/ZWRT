@@ -71,7 +71,7 @@ test('Reject silent loss of packages, drivers, board choice or ramdisk option', 
   verifyConfig(config, plan);
   assert.throws(() => verifyConfig(config.replace('CONFIG_PACKAGE_luci-app-prism=y', ''), plan));
   for (const p of ['automount', 'openssh-sftp-server', 'kmod-wireguard', 'zte-core', 'luci-app-fwupdate'])
-    assert.throws(() => verifyConfig(config.replace(`CONFIG_PACKAGE_${p}=y`, ''), plan));
+    assert.throws(() => verifyConfig(config.replaceAll(`CONFIG_PACKAGE_${p}=y`, ''), plan));
   assert.throws(() => verifyConfig(config + '\nCONFIG_TARGET_zte_zx279133_DEVICE_other=y', plan));
   assert.throws(() => verifyConfig(config.replace('CONFIG_TARGET_ROOTFS_INITRAMFS=y', ''), plan));
 });

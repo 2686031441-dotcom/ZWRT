@@ -178,7 +178,7 @@ test('Run #8 naming regression: collect -> verify -> prepare-release, with no ne
     fs.writeFileSync(path.join(target, 'profiles.json'), JSON.stringify(profiles));
     const packages = ['kmod-zte-npu', 'kmod-zte-fnoffload', 'kmod-npu-tun', 'kmod-zte-rtl8372n',
       'kmod-usb-storage', 'kmod-usb-storage-uas', 'automount', 'block-mount', 'openssh-sftp-server',
-      'zte-core', 'kmod-wireguard', 'kmod-ip6-tunnel', 'luci-app-prism', 'luci-app-fwupdate'];
+      'zte-core', 'kmod-wireguard', 'kmod-ip6-tunnel', 'firewall4', 'ip-full', 'luci-app-prism', 'luci-app-fwupdate'];
     const manifest = ['kernel - 7.3.9~' + 'a'.repeat(32) + '-r1', ...packages.map(p => p + ' - 7.3.9-r1')].join('\n');
     fs.writeFileSync(path.join(target, prefix + '.manifest'), manifest);
     const config = fs.readFileSync(path.join(record, 'config.seed'), 'utf8') + 'CONFIG_ARCH="aarch64"\nCONFIG_CPU_TYPE="cortex-a53"\n' +
