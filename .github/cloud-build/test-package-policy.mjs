@@ -57,12 +57,17 @@ test('Per-device rootfs selects full providers globally before virtual dependenc
     assert.throws(() => verifyConfig(config.replaceAll(`CONFIG_PACKAGE_${p}=y`, `CONFIG_PACKAGE_${p}=m`), plan), /Required selection/);
     assert.throws(() => verifyPackageManifest(manifest(plan).split('\n').filter(l => !l.startsWith(p + ' ')).join('\n'), plan), /missing/);
   }
+  const line = config.split('\n').find(l => l.startsWith(DEVICE_PACKAGES_SYMBOL + '='));
+  const devicePackages = JSON.parse(line.slice(line.indexOf('=') + 1)).split(' ');
   for (const p of CONFLICTING_PROVIDERS) {
     assert.throws(() => makePlan({extra_packages:p}));
     assert.throws(() => verifyConfig(config + `\nCONFIG_PACKAGE_${p}=y\n`, plan), /Conflicting global provider/);
     assert.throws(() => verifyPackageManifest(manifest(plan) + `\n${p} - 1`, plan), /Excluded package/);
-    assert.ok(config.includes('-' + p));
+    assert.ok(config.includes(`# CONFIG_PACKAGE_${p} is not set\n`));
+    assert.ok(!devicePackages.includes('-' + p));
+    assert.throws(() => verifyConfig(config.replace(line, line.slice(0, -1) + ' -' + p + '"'), plan));
   }
+  assert.deepEqual(devicePackages.filter(p => p.startsWith('-')), EXCLUDED_PACKAGES.map(p => '-' + p));
 });
 test('Plan and verification metadata cannot silently lose exclusions', () => {
   const plan = makePlan({}), report = packageVerification(plan);

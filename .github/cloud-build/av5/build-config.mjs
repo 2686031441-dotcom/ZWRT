@@ -126,12 +126,20 @@ export function channelUrl(repository) {
   check(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository ?? ''), 'Invalid channel repository.');
   return `https://raw.githubusercontent.com/${repository}/next/${PROFILE.channel_path}`;
 }
+// They stay excluded from the global configuration and final manifest, but are
+// not built into the APK repository. An unknown name aborts all APK deletions.
+const GLOBAL_CONFLICTS = new Set(['firewall', 'ip-tiny']);
+function deviceRemovalLine(plan) {
+  const removals = plan.excluded_packages.filter(p => !GLOBAL_CONFLICTS.has(p));
+  return `CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_${DEVICE}="${removals.map(p => '-' + p).join(' ')}"`;
+}
+
 export function seedConfig(plan) {
   check(plan.revision && plan.config_digest, 'Versioned plan is required.');
   return ['CONFIG_TARGET_zte=y', 'CONFIG_TARGET_zte_zx279133=y',
     'CONFIG_TARGET_MULTI_PROFILE=y', '# CONFIG_TARGET_ALL_PROFILES is not set', 'CONFIG_TARGET_PER_DEVICE_ROOTFS=y',
     `CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_${DEVICE}=y`,
-    `CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_${DEVICE}="${plan.excluded_packages.map(p => '-' + p).join(' ')}"`,
+    deviceRemovalLine(plan),
     ...(plan.initramfs ? ['CONFIG_TARGET_ROOTFS_INITRAMFS=y'] : ['# CONFIG_TARGET_ROOTFS_INITRAMFS is not set']),
     'CONFIG_IMAGEOPT=y', 'CONFIG_VERSIONOPT=y', `CONFIG_VERSION_CODE="${plan.revision}"`,
     '# CONFIG_VERSION_FILENAMES is not set', '# CONFIG_VERSION_CODE_FILENAMES is not set',
@@ -163,8 +171,7 @@ export function verifyConfig(config, plan) {
   check(!PROFILE.forbidden_packages.some(p => lines.has(`CONFIG_PACKAGE_${p}=y`)), 'Unexpected Full-edition package.');
   check(lines.has('CONFIG_ZMESH_AGENT_MOD_ZWRT=y') && !lines.has('CONFIG_ZMESH_AGENT_NO_WSC=y'),
     'Missing native ZWRT Mesh backend or standard onboarding support.');
-  const removals = `CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_${DEVICE}="${plan.excluded_packages.map(p => '-' + p).join(' ')}"`;
-  check(lines.has(removals), 'Missing exact AV5 image package exclusions.');
+  check(lines.has(deviceRemovalLine(plan)), 'Missing exact AV5 image package exclusions.');
   // MODULE_DEFAULT_* can keep a package at m to build an optional APK. It must
   // never be global y or installed in this device's rootfs; manifests and the
   // extracted filesystem are checked independently before publication.

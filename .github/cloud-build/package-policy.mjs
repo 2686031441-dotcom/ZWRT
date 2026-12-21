@@ -39,9 +39,11 @@ export function packagePolicy(plan) {
 export function targetConfigLines(plan) {
   if (packagePolicy(plan).legacy) return [`CONFIG_TARGET_zte_zx279133_DEVICE_${DEVICE}=y`];
   const installed = [...new Set([...REQUIRED_PACKAGES, ...plan.packages])].sort();
+  // The conflicting providers are disabled globally, so their names can be
+  // absent from the APK repository. An unknown name aborts the whole del batch.
   return ['CONFIG_TARGET_MULTI_PROFILE=y', '# CONFIG_TARGET_ALL_PROFILES is not set',
     'CONFIG_TARGET_PER_DEVICE_ROOTFS=y', `CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_${DEVICE}=y`,
-    `${DEVICE_PACKAGES_SYMBOL}="${[...installed, ...[...EXCLUDED_PACKAGES, ...CONFLICTING_PROVIDERS].map(p => '-' + p)].join(' ')}"`];
+    `${DEVICE_PACKAGES_SYMBOL}="${[...installed, ...EXCLUDED_PACKAGES.map(p => '-' + p)].join(' ')}"`];
 }
 export function verifyPackageManifest(manifest, plan) {
   const policy = packagePolicy(plan);

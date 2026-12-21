@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { PROFILE, DEVICE, REQUIRED, makePlan, mayBuild, revisionForProfile, seedConfig,
   verifyConfig, updateDefaults, channelUrl, resolveBuildOutputs, updateImageName, verifyMetadata,
-  verifyPartitionSizes } from './build-config.mjs';
+  verifyPartitionSizes, verifyManifest } from './build-config.mjs';
 
 const source = 'abcdef0' + '1'.repeat(33);
 const repo = '2686031441-dotcom/ZWRT';
@@ -90,6 +90,28 @@ test('resolved configuration rejects wrong boards, missing drivers, full-edition
   assert.throws(() => verifyConfig(c + 'CONFIG_TARGET_zte_zx279133_DEVICE_zte_zxslc-sr1010-max=y\n', p), /exactly one/);
   assert.throws(() => verifyConfig(c + 'CONFIG_PACKAGE_luci-app-prism=y\n', p), /Full-edition/);
   assert.throws(() => verifyConfig(c.replace(p.revision, 'r0-abcdef0'), p), /version code/);
+});
+
+test('AV5 separates disabled global providers from packages removed by APK', () => {
+  const p = plan(), c = fullConfig(p);
+  const line = c.split('\n').find(l => l.startsWith('CONFIG_TARGET_DEVICE_PACKAGES_'));
+  const devicePackages = JSON.parse(line.slice(line.indexOf('=') + 1)).split(' ');
+  const globalConflicts = ['firewall', 'ip-tiny'];
+  const manifest = [...new Set([...REQUIRED, ...p.packages])].map(n => n + ' - 1').join('\n');
+  verifyConfig(c, p);
+  verifyManifest(manifest);
+  for (const name of globalConflicts) {
+    assert.ok(p.excluded_packages.includes(name));
+    assert.ok(c.includes(`# CONFIG_PACKAGE_${name} is not set\n`));
+    assert.ok(!devicePackages.includes('-' + name));
+    assert.throws(() => verifyConfig(c + `CONFIG_PACKAGE_${name}=y\n`, p), /Excluded AV5 package/);
+    assert.throws(() => verifyConfig(c.replace(line, line.slice(0, -1) + ' -' + name + '"'), p), /exact AV5 image package exclusions/);
+    assert.throws(() => verifyManifest(manifest + '\n' + name + ' - 1'), /Excluded AV5 package/);
+  }
+  const expected = p.excluded_packages.filter(n => !globalConflicts.includes(n)).map(n => '-' + n);
+  assert.deepEqual(devicePackages, expected);
+  for (const name of expected)
+    assert.throws(() => verifyConfig(c.replace(line, line.replace(name, '')), p), /exact AV5 image package exclusions/);
 });
 
 test('output selection cannot select Star or a stale second image prefix', () => {
