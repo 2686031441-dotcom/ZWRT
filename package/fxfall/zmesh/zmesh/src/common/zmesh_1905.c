@@ -1559,34 +1559,60 @@ zmesh_err_t zmesh_wsc_build_m2_cmdu(struct zmesh_wsc_session *sess,
 	enc   = sess->scratch + 256U;
 	memset(sess->scratch, 0, sizeof(sess->scratch));
 
-	slen = strnlen(intent->ssid, 32U);
-	plen = strnlen(intent->passphrase, 64U);
-	/* Negotiate SAE against peer M1 AuthTypeFlags (E6-033: OEM R1 agents reject 0x0040/0x0060) */
-	peer_has_sae = (sess->peer_auth_flags == 0U) || ((sess->peer_auth_flags & 0x0040U) != 0U);
-	if (plen == 0U || (intent->akm_mask & ZMESH_AKM_OPEN) != 0U) {
-		auth_type = 0x0001U;
-		encr_type = 0x0001U;
-	} else if ((intent->akm_mask & ZMESH_AKM_PSK2_SAE) == ZMESH_AKM_PSK2_SAE) {
-		auth_type = peer_has_sae ? 0x0060U : 0x0020U;
-		encr_type = 0x0008U;
-	} else if ((intent->akm_mask & ZMESH_AKM_SAE) != 0U) {
-		auth_type = peer_has_sae ? 0x0040U : 0x0020U;
-		encr_type = 0x0008U;
-	} else {
-		auth_type = 0x0020U;
-		encr_type = 0x0008U;
-	}
-	auth_flags_m2 = peer_has_sae ? 0x0063U : 0x0023U;
-	rf_bands = (sess->peer_rf_bands != 0U) ? sess->peer_rf_bands : 0x03U;
+	{
+		const char *eff_ssid = intent->ssid;
+		const char *eff_pass = intent->passphrase;
+		uint8_t eff_akm = intent->akm_mask;
 
-	/* WFA Multi-AP §17.2.2 Table 31: flat ConfigData inside Encrypted Settings + KWA */
-	if (!wsc_put_attr(plain, 240U, &plain_off, WSC_ATTR_SSID, intent->ssid, (uint16_t)slen) ||
-	    !wsc_put_u16(plain, 240U, &plain_off, WSC_ATTR_AUTH_TYPE, auth_type) ||
-	    !wsc_put_u16(plain, 240U, &plain_off, WSC_ATTR_ENCR_TYPE, encr_type) ||
-	    !wsc_put_attr(plain, 240U, &plain_off, WSC_ATTR_NETWORK_KEY, intent->passphrase, (uint16_t)plen) ||
-	    !wsc_put_attr(plain, 240U, &plain_off, WSC_ATTR_MAC_ADDR, sess->enrollee_mac, 6U) ||
-	    !wsc_put_attr(plain, 240U, &plain_off, WSC_ATTR_VENDOR_EXT, wfa_map_ext, sizeof(wfa_map_ext)))
-		return ZMESH_ERR_NOSPC;
+		if (intent->split_band) {
+			if (sess->peer_rf_bands == 0x04U && intent->ssid_5gh[0]) {
+				eff_ssid = intent->ssid_5gh;
+				if (intent->passphrase_5gh[0])
+					eff_pass = intent->passphrase_5gh;
+				if (intent->akm_mask_5gh != 0U)
+					eff_akm = intent->akm_mask_5gh;
+			} else if ((sess->peer_rf_bands == 0x02U || sess->peer_rf_bands == 0x04U) &&
+				   intent->ssid_5g[0]) {
+				eff_ssid = intent->ssid_5g;
+				if (intent->passphrase_5g[0])
+					eff_pass = intent->passphrase_5g;
+				if (intent->akm_mask_5g != 0U)
+					eff_akm = intent->akm_mask_5g;
+			}
+		}
+
+		if ((eff_akm & ZMESH_AKM_OPEN) != 0U)
+			eff_pass = "";
+
+		slen = strnlen(eff_ssid, 32U);
+		plen = strnlen(eff_pass, 64U);
+		/* Negotiate SAE against peer M1 AuthTypeFlags (E6-033: OEM R1 agents reject 0x0040/0x0060) */
+		peer_has_sae = (sess->peer_auth_flags == 0U) || ((sess->peer_auth_flags & 0x0040U) != 0U);
+		if (plen == 0U || (eff_akm & ZMESH_AKM_OPEN) != 0U) {
+			auth_type = 0x0001U;
+			encr_type = 0x0001U;
+		} else if ((eff_akm & ZMESH_AKM_PSK2_SAE) == ZMESH_AKM_PSK2_SAE) {
+			auth_type = peer_has_sae ? 0x0060U : 0x0020U;
+			encr_type = 0x0008U;
+		} else if ((eff_akm & ZMESH_AKM_SAE) != 0U) {
+			auth_type = peer_has_sae ? 0x0040U : 0x0020U;
+			encr_type = 0x0008U;
+		} else {
+			auth_type = 0x0020U;
+			encr_type = 0x0008U;
+		}
+		auth_flags_m2 = peer_has_sae ? 0x0063U : 0x0023U;
+		rf_bands = (sess->peer_rf_bands != 0U) ? sess->peer_rf_bands : 0x03U;
+
+		/* WFA Multi-AP §17.2.2 Table 31: flat ConfigData inside Encrypted Settings + KWA */
+		if (!wsc_put_attr(plain, 240U, &plain_off, WSC_ATTR_SSID, eff_ssid, (uint16_t)slen) ||
+		    !wsc_put_u16(plain, 240U, &plain_off, WSC_ATTR_AUTH_TYPE, auth_type) ||
+		    !wsc_put_u16(plain, 240U, &plain_off, WSC_ATTR_ENCR_TYPE, encr_type) ||
+		    !wsc_put_attr(plain, 240U, &plain_off, WSC_ATTR_NETWORK_KEY, eff_pass, (uint16_t)plen) ||
+		    !wsc_put_attr(plain, 240U, &plain_off, WSC_ATTR_MAC_ADDR, sess->enrollee_mac, 6U) ||
+		    !wsc_put_attr(plain, 240U, &plain_off, WSC_ATTR_VENDOR_EXT, wfa_map_ext, sizeof(wfa_map_ext)))
+			return ZMESH_ERR_NOSPC;
+	}
 
 	zmesh_mac256_oneshot(sess->auth_key, sizeof(sess->auth_key), plain, plain_off, kwa);
 	if (!wsc_put_attr(plain, 256U, &plain_off, WSC_ATTR_KEY_WRAP_AUTH, kwa, 8U))
