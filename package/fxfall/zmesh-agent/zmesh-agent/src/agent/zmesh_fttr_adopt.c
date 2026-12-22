@@ -451,13 +451,16 @@ bool zmesh_fttr_should_yield(const struct zmesh_fttr_adopt_ctx *fc,
 		return true;
 	}
 	/*
-	 * Standalone disabled zmesh yields, EXCEPT adopted FTTR slaves where
-	 * execute_atomic_fttr_adoption() sets zmesh.global.enabled=0 + fttr_slave=1
-	 * so zmeshd stays stopped while zmesh-agent continues running.
+	 * A controller switched off (enabled=0) yields. enabled=0 is also the
+	 * normal state of an agent, where it only keeps zmeshd stopped: a unit
+	 * waiting for its controller (role=agent) and an adopted FTTR slave
+	 * (fttr_slave=1, set by execute_atomic_fttr_adoption()) keep running.
 	 */
 	if (!is_slave &&
 	    read_uci_option(fc, "/etc/config/zmesh", "enabled", en, sizeof(en)) &&
-	    strcmp(en, "0") == 0) {
+	    strcmp(en, "0") == 0 &&
+	    !(read_uci_option(fc, "/etc/config/zmesh", "role", role, sizeof(role)) &&
+	      strcmp(role, "agent") == 0)) {
 		if (reason_out && reason_sz > 0U)
 			(void)snprintf(reason_out, reason_sz, "local zmesh enabled=0");
 		return true;
@@ -766,8 +769,14 @@ static int run_sh_cmd(const char *cmd)
 		execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
 		_exit(127);
 	}
-	if (waitpid(pid, &st, 0) < 0)
-		return -1;
+	{
+		pid_t wr;
+		do {
+			wr = waitpid(pid, &st, 0);
+		} while (wr < 0 && errno == EINTR);
+		if (wr < 0)
+			return -1;
+	}
 	return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
 }
 
@@ -802,13 +811,22 @@ static __attribute__((noinline)) void spawn_fttr_net_deadman(const struct zmesh_
 	mk_path(fc, cfgdir, sizeof(cfgdir), "/etc/config");
 
 	pid = fork();
+	if (pid < 0)
+		return;
 	if (pid == 0) {
 		static const char *const files[] = {
 			"network", "dhcp", "firewall", "wireless", "zmesh", "zte_mesh"
 		};
 		size_t i;
+		pid_t grand;
 
 		(void)setsid();
+		grand = fork();
+		if (grand < 0)
+			_exit(127);
+		if (grand > 0)
+			_exit(0);
+
 		(void)sleep(dm);
 		if (access(pend, F_OK) == 0) {
 			for (i = 0U; i < sizeof(files) / sizeof(files[0]); ++i) {
@@ -823,6 +841,11 @@ static __attribute__((noinline)) void spawn_fttr_net_deadman(const struct zmesh_
 			}
 		}
 		_exit(0);
+	}
+	{
+		int st = 0;
+		while (waitpid(pid, &st, 0) < 0 && errno == EINTR)
+			;
 	}
 }
 
@@ -1204,7 +1227,9 @@ void zmesh_fttr_adopt_tick(struct zmesh_fttr_adopt_ctx *fc,
 				fprintf(stderr, "zmesh-agent[fttr]: %s\n", fc->last_reason);
 			return;
 		}
-		if (ag->controller_pinned && has_valid_bridge_ipv4(fc)) {
+		/* A stale pin is from before this adoption: not proof of a path */
+		if (ag->controller_pinned && !ag->controller_pin_stale &&
+		    has_valid_bridge_ipv4(fc)) {
 			(void)unlink(pend);
 			fc->state = ZMESH_FTTR_ST_ADOPTED;
 			(void)snprintf(fc->last_reason, sizeof(fc->last_reason),

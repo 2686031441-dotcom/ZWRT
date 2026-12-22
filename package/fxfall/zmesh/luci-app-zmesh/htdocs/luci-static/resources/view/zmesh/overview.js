@@ -451,16 +451,19 @@ return view.extend({
 				);
 			}
 		}, _('Delete Node')) : '';
-		blocks.push(E('div', { 'class': 'button-row', 'style': 'margin-top:14px;display:flex;justify-content:flex-end;align-items:center;gap:8px;flex-wrap:wrap;' }, [
+		var footerRow = E('div', { 'class': 'button-row', 'style': 'margin-top:14px;display:flex;justify-content:flex-end;align-items:center;gap:8px;flex-wrap:wrap;' }, [
 			E('button', { 'type': 'button', 'class': 'btn cbi-button cbi-button-neutral zmesh-btn', 'click': ui.hideModal }, _('Off')),
 			isTpStockRe ? E('span', { 'class': 'zmesh-pill muted', 'title': _('Stock firmware on this model disables its standalone Web UI once joined; settings are managed by the controller') }, _('Standalone Web UI Unavailable')) : '',
 			nodeUrl ? E('a', { 'class': 'btn zmesh-btn', 'href': nodeUrl, 'target': '_blank', 'rel': 'noopener' }, [ _('Open Node Web UI (') + node.ip + ')' ]) : '',
 			delBtn
-		]));
+		]);
 
 		ui.showModal((_('Node Details —') + ' ') + (node.alias || node.hostname || node.node_id), [
-			E('div', { 'class': 'zmesh-modal' }, blocks)
-		], 'cbi-modal');
+			E('div', { 'class': 'zmesh-modal' }, [
+				E('div', { 'class': 'zmesh-node-detail-scroll' }, blocks),
+				footerRow
+			])
+		], 'cbi-modal', 'zmesh-node-detail-modal');
 	},
 
 	triggerWpsPair: function(container, preferRole) {
@@ -786,7 +789,7 @@ return view.extend({
 			]) : '',
 
 			(!isFttrSlave && isFttrDisabled) ? E('div', { 'class': 'zmesh-banner zmesh-banner-warn' }, [
-				E('span', {}, _('FTTR automatic adoption is paused after manual unbind. Re-enable it to allow this device to rejoin an upstream ZWRT FTTR Master.')),
+				E('span', {}, _('FTTR automatic adoption is paused after a manual unbind or after Mesh was switched off here. Re-enable it to allow this device to rejoin an upstream ZWRT FTTR Master.')),
 				E('button', { 'type': 'button', 'class': 'zmesh-btn zmesh-btn-primary', 'click': rejoinClick }, _('Re-enable FTTR Auto-Adoption'))
 			]) : '',
 
