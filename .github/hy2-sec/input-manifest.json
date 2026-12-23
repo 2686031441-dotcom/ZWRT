@@ -1,0 +1,7 @@
+{
+  "core": "7dc83ce5f2b4884a039b2561b5251a5762643831",
+  "quic": "v0.61.0-sing-box-mod.16",
+  "branch": "lab/hy2-sec-20261223",
+  "default_enabled": false,
+  "production_changes": false
+}

@@ -1,0 +1,105 @@
+name: HY2 SEC isolated candidate
+
+on:
+  push:
+    branches: [lab/hy2-sec-20261223]
+    paths: ['.github/hy2-sec/**', '.github/workflows/hy2-sec-isolated.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hy2-sec-isolated-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      GOTOOLCHAIN: local
+      GOMAXPROCS: '2'
+      TAGS: with_quic,with_utls,with_clash_api,with_zxsec_slim,badlinkname,tfogo_checklinkname0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: .github/hy2-sec
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.26.11'
+          cache: false
+      - name: Restore exact currently installed core source
+        run: |
+          mkdir -p record artifacts native
+          git init core
+          git -C core remote add origin https://github.com/v62p7w24s9-pixel/sing-box-zte.git
+          git -C core fetch --depth=1 origin 7dc83ce5f2b4884a039b2561b5251a5762643831
+          git -C core checkout --detach FETCH_HEAD
+          test "$(git -C core rev-parse HEAD)" = 7dc83ce5f2b4884a039b2561b5251a5762643831
+          go version | tee record/go-version.txt
+          git -C core rev-parse HEAD > record/core-source.txt
+          cp .github/hy2-sec/input-manifest.json record/
+          echo "SHARED_LDFLAGS=$(tr '\n' ' ' < core/release/LDFLAGS)" >> "$GITHUB_ENV"
+      - name: Build unchanged native and ARM64 controls
+        run: |
+          cd core
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -p 2 -trimpath -tags "$TAGS" -ldflags "-s -w ${SHARED_LDFLAGS}" -o ../native/sing-box-stock ./cmd/sing-box
+          USE_UPX=0 EMIT_GZ=0 SINGBOX_VERSION=1.14.8-zxsec.2-hy2sec-control bash scripts/build-zte-singbox.sh "$GITHUB_WORKSPACE/artifacts/sing-box-control-arm64"
+      - name: Apply default-off QUIC integration to private dependency copy
+        run: |
+          cd core
+          go mod download github.com/sagernet/quic-go
+          quic_src=$(go list -m -f '{{.Dir}}' github.com/sagernet/quic-go)
+          cp -a "$quic_src" "$GITHUB_WORKSPACE/quic-local"
+          chmod -R u+w "$GITHUB_WORKSPACE/quic-local"
+          cd "$GITHUB_WORKSPACE"
+          python3 .github/hy2-sec/prepare.py core quic-local record
+          git -C core diff > record/core.patch
+          cp quic-local/internal/handshake/quic_zxsec*.go record/
+      - name: Check registered hook, wire interoperability and deterministic session release
+        run: |
+          cd core
+          CGO_ENABLED=1 go test -race -p 2 -count=1 -tags "$TAGS" -ldflags "$SHARED_LDFLAGS" github.com/sagernet/quic-go/internal/handshake ./common/zxsec 2>&1 | tee ../record/native-tests.txt
+          cd third_party/go-zx279133-sec
+          CGO_ENABLED=1 go test -race -p 2 -count=1 ./... 2>&1 | tee ../../../record/sdk-tests.txt
+      - name: Build exact candidate cores
+        run: |
+          cd core
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -p 2 -trimpath -tags "$TAGS" -ldflags "-s -w ${SHARED_LDFLAGS}" -o ../native/sing-box-candidate ./cmd/sing-box
+          USE_UPX=0 EMIT_GZ=0 SINGBOX_VERSION=1.14.8-zxsec.2-hy2sec-candidate bash scripts/build-zte-singbox.sh "$GITHUB_WORKSPACE/artifacts/sing-box-candidate-arm64"
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go test -c -p 2 -tags "$TAGS" -ldflags "$SHARED_LDFLAGS" -o ../native/handshake-arm64.test github.com/sagernet/quic-go/internal/handshake
+      - name: Test stock HY2 peer with TCP upload and download
+        run: python3 .github/hy2-sec/interop.py native/sing-box-stock native/sing-box-candidate record/interop
+      - name: Verify ARM64 default-off and missing-device fallback under QEMU
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-user
+          qemu-aarch64 native/handshake-arm64.test -test.v -test.run '^TestZXSEC' 2>&1 | tee record/arm64-tests.txt
+          qemu-aarch64 artifacts/sing-box-candidate-arm64 version | tee record/arm64-version.txt
+      - name: Record verified candidate hashes
+        run: |
+          cp .github/hy2-sec/README.md artifacts/
+          sha256sum artifacts/sing-box-* > artifacts/SHA256SUMS
+          gzip -6 -n -k artifacts/sing-box-candidate-arm64
+          gzip -6 -n -k artifacts/sing-box-control-arm64
+          printf '%s\n' "$GITHUB_RUN_ID" > record/run-id.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: hy2-sec-candidates-${{ github.run_id }}
+          path: artifacts/
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: hy2-sec-evidence-${{ github.run_id }}
+          path: record/
+          if-no-files-found: error
+          retention-days: 7
