@@ -32,16 +32,19 @@ edit(quic, "internal/handshake/updatable_aead.go", [
     ('\ta.sendAEAD = createAEAD(suite, trafficSecret, a.version)', '\tcloseQUICCipher(a.sendAEAD)\n\tcloseQUICCipher(a.nextSendAEAD)\n\ta.sendAEAD = createAEAD(suite, trafficSecret, a.version)', 1),
 ])
 edit(quic, "internal/handshake/crypto_setup.go", [
-    ('func (h *cryptoSetup) Close() error {\n\treturn h.conn.Close()', 'func (h *cryptoSetup) Close() error {\n\tdefer h.closeQUICSECResources()\n\treturn h.conn.Close()', 1),
     ('\th.initialSealer = initialSealer\n\th.initialOpener = initialOpener', '\tcloseQUICCipher(h.initialSealer)\n\tcloseQUICCipher(h.initialOpener)\n\th.initialSealer = initialSealer\n\th.initialOpener = initialOpener', 1),
     ('\th.zeroRTTSealer = nil', '\tcloseQUICCipher(h.zeroRTTSealer)\n\th.zeroRTTSealer = nil', 2),
     ('\t\th.zeroRTTOpener = nil', '\t\tcloseQUICCipher(h.zeroRTTOpener)\n\t\th.zeroRTTOpener = nil', 1),
     ('\th.initialOpener = nil\n\th.initialSealer = nil', '\tcloseQUICCipher(h.initialOpener)\n\tcloseQUICCipher(h.initialSealer)\n\th.initialOpener = nil\n\th.initialSealer = nil', 1),
     ('\t\th.handshakeOpener = nil\n\t\th.handshakeSealer = nil', '\t\tcloseQUICCipher(h.handshakeOpener)\n\t\tcloseQUICCipher(h.handshakeSealer)\n\t\th.handshakeOpener = nil\n\t\th.handshakeSealer = nil', 1),
 ])
+edit(quic, "connection.go", [
+    ('func (c *Conn) handleCloseError(closeErr *closeError) {', 'func (c *Conn) handleCloseError(closeErr *closeError) {\n\t// CONNECTION_CLOSE is encrypted after cryptoSetup.Close. Release only\n\t// after this owner has finished creating the final close packet.\n\tdefer func() {\n\t\tif r, ok := c.cryptoStreamHandler.(interface{ ReleaseQUICSECResources() }); ok {\n\t\t\tr.ReleaseQUICSECResources()\n\t\t}\n\t}()', 1),
+])
 
 for name in ("quic_zxsec_enabled.go", "quic_zxsec_disabled.go", "quic_zxsec_lifecycle.go", "quic_zxsec_test.go"):
     shutil.copy2(here / name, quic / "internal/handshake" / name)
+shutil.copy2(here / "quic_zxsec_close_test.go", quic / "quic_zxsec_close_test.go")
 shutil.copy2(here / "quic_sec_sdk.go", core / "third_party/go-zx279133-sec/quic_sec.go")
 edit(core, "common/zxsec/aead.go", [
     ('\tDataplane            zx279133sec.TelemetrySnapshot', '\tQUIC                 zx279133sec.QUICSECTelemetry `json:"quic"`\n\tDataplane            zx279133sec.TelemetrySnapshot', 1),
@@ -50,6 +53,6 @@ edit(core, "common/zxsec/aead.go", [
 ])
 subprocess.run(["go", "mod", "edit", "-replace=github.com/sagernet/quic-go=" + str(quic.resolve())], cwd=core, check=True)
 subprocess.run(["go", "mod", "edit", "-require=zte/zx279133sec@v0.0.0"], cwd=quic, check=True)
-files = [core / "common/zxsec/aead.go", core / "third_party/go-zx279133-sec/quic_sec.go"] + list((quic / "internal/handshake").glob("*.go"))
+files = [core / "common/zxsec/aead.go", core / "third_party/go-zx279133-sec/quic_sec.go", quic / "connection.go", quic / "quic_zxsec_close_test.go"] + list((quic / "internal/handshake").glob("*.go"))
 subprocess.run(["gofmt", "-w"] + list(map(str, files)), check=True)
 (record / "source-changes.json").write_text(json.dumps(changes, indent=2))

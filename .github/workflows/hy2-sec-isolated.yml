@@ -67,6 +67,7 @@ jobs:
         run: |
           cd core
           CGO_ENABLED=1 go test -race -p 2 -count=1 -tags "$TAGS" -ldflags "$SHARED_LDFLAGS" github.com/sagernet/quic-go/internal/handshake ./common/zxsec 2>&1 | tee ../record/native-tests.txt
+          CGO_ENABLED=1 go test -race -p 2 -count=1 -run '^TestZXSEC' -tags "$TAGS" -ldflags "$SHARED_LDFLAGS" github.com/sagernet/quic-go 2>&1 | tee ../record/connection-close-tests.txt
           cd third_party/go-zx279133-sec
           CGO_ENABLED=1 go test -race -p 2 -count=1 ./... 2>&1 | tee ../../../record/sdk-tests.txt
       - name: Build exact candidate cores
@@ -75,6 +76,10 @@ jobs:
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -p 2 -trimpath -tags "$TAGS" -ldflags "-s -w ${SHARED_LDFLAGS}" -o ../native/sing-box-candidate ./cmd/sing-box
           USE_UPX=0 EMIT_GZ=0 SINGBOX_VERSION=1.14.8-zxsec.2-hy2sec-candidate bash scripts/build-zte-singbox.sh "$GITHUB_WORKSPACE/artifacts/sing-box-candidate-arm64"
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go test -c -p 2 -tags "$TAGS" -ldflags "$SHARED_LDFLAGS" -o ../native/handshake-arm64.test github.com/sagernet/quic-go/internal/handshake
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go test -c -p 2 -tags "$TAGS" -ldflags "$SHARED_LDFLAGS" -o ../native/connection-arm64.test github.com/sagernet/quic-go
+          mkdir -p cmd/sec-device-check
+          cp ../.github/hy2-sec/sec-device-check.go cmd/sec-device-check/main.go
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -p 2 -trimpath -o ../artifacts/sec-device-check-arm64 ./cmd/sec-device-check
       - name: Test stock HY2 peer with TCP upload and download
         run: python3 .github/hy2-sec/interop.py native/sing-box-stock native/sing-box-candidate record/interop
       - name: Verify ARM64 default-off and missing-device fallback under QEMU
@@ -82,11 +87,12 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends qemu-user
           qemu-aarch64 native/handshake-arm64.test -test.v -test.run '^TestZXSEC' 2>&1 | tee record/arm64-tests.txt
+          qemu-aarch64 native/connection-arm64.test -test.v -test.run '^TestZXSEC' 2>&1 | tee record/arm64-connection-close-tests.txt
           qemu-aarch64 artifacts/sing-box-candidate-arm64 version | tee record/arm64-version.txt
       - name: Record verified candidate hashes
         run: |
           cp .github/hy2-sec/README.md artifacts/
-          sha256sum artifacts/sing-box-* > artifacts/SHA256SUMS
+          sha256sum artifacts/*-arm64 > artifacts/SHA256SUMS
           gzip -6 -n -k artifacts/sing-box-candidate-arm64
           gzip -6 -n -k artifacts/sing-box-control-arm64
           printf '%s\n' "$GITHUB_RUN_ID" > record/run-id.txt

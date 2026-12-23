@@ -42,3 +42,9 @@ func (h *cryptoSetup) closeQUICSECResources() {
 	h.zeroRTTOpener = nil; h.zeroRTTSealer = nil
 	_ = h.aead.Close()
 }
+
+// The connection owner calls this after constructing CONNECTION_CLOSE.
+// cryptoSetup.Close itself runs too early to release packet-protection state.
+func (h *cryptoSetup) ReleaseQUICSECResources() {
+	h.closeQUICSECResources()
+}
