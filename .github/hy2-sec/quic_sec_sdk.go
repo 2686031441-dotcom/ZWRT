@@ -8,9 +8,16 @@ import (
 	"sync/atomic"
 )
 
-// QUICSECEnabled is an explicit, default-off switch for the isolated candidate.
+// QUICSECEnabled follows the existing SEC capability detector by default.
+// Explicit 0 disables it; explicit 1 also permits software-only test fixtures.
 func QUICSECEnabled() bool {
-	return os.Getenv("SINGBOX_QUIC_SEC") == "1" && !DisabledByEnv()
+	if DisabledByEnv() { return false }
+	switch os.Getenv("SINGBOX_QUIC_SEC") {
+	case "0": return false
+	case "1": return true
+	case "": return HardwareAESPreferred()
+	default: return false
+	}
 }
 
 type QUICSECTelemetry struct {

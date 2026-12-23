@@ -74,7 +74,7 @@ jobs:
         run: |
           cd core
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -p 2 -trimpath -tags "$TAGS" -ldflags "-s -w ${SHARED_LDFLAGS}" -o ../native/sing-box-candidate ./cmd/sing-box
-          USE_UPX=0 EMIT_GZ=0 SINGBOX_VERSION=1.14.8-zxsec.2-hy2sec-candidate bash scripts/build-zte-singbox.sh "$GITHUB_WORKSPACE/artifacts/sing-box-candidate-arm64"
+          USE_UPX=0 EMIT_GZ=0 SINGBOX_VERSION=1.14.8-zxsec.2-hy2sec-auto bash scripts/build-zte-singbox.sh "$GITHUB_WORKSPACE/artifacts/sing-box-candidate-arm64"
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go test -c -p 2 -tags "$TAGS" -ldflags "$SHARED_LDFLAGS" -o ../native/handshake-arm64.test github.com/sagernet/quic-go/internal/handshake
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go test -c -p 2 -tags "$TAGS" -ldflags "$SHARED_LDFLAGS" -o ../native/connection-arm64.test github.com/sagernet/quic-go
           mkdir -p cmd/sec-device-check

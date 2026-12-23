@@ -66,6 +66,25 @@ func TestZXSECDefaultOffAndConstructorFallback(t *testing.T) {
 	zx279133sec.NewAESGCMHook = previous
 }
 
+func TestZXSECAutomaticCapabilityGate(t *testing.T) {
+	made,_:=installSECTestFactory(t)
+	t.Setenv("SINGBOX_QUIC_SEC", "")
+	previous:=zx279133sec.HardwareAESPreferredHook
+	t.Cleanup(func(){zx279133sec.HardwareAESPreferredHook=previous})
+	zx279133sec.HardwareAESPreferredHook=func()bool{return false}
+	a:=aeadAESGCMTLS13(make([]byte,16),make([]byte,12))
+	if *made!=0 {t.Fatal("missing SEC capability should keep stock path")}
+	closeQUICCipher(a)
+	zx279133sec.HardwareAESPreferredHook=func()bool{return true}
+	a=aeadAESGCMTLS13(make([]byte,16),make([]byte,12))
+	if *made!=1 {t.Fatal("available SEC capability should select tracked factory")}
+	closeQUICCipher(a)
+	t.Setenv("SINGBOX_QUIC_SEC","0")
+	a=aeadAESGCMTLS13(make([]byte,16),make([]byte,12))
+	if *made!=1 {t.Fatal("explicit disable should override available hardware")}
+	closeQUICCipher(a)
+}
+
 func TestZXSECQUICWireCompatibility(t *testing.T) {
 	installSECTestFactory(t)
 	for _, keyLen := range []int{16,32} {
