@@ -1,0 +1,10 @@
+{
+  "base_core": "7dc83ce5f2b4884a039b2561b5251a5762643831",
+  "installed_integration": "6ef190baf3f43e903e714c1a0385e424a37ef3ff",
+  "installed_binary_sha256": "9bb3e40929d9bab057cd5efacbf2040c1dd3b0bd307dc27aa80181f5fcd22ac0",
+  "quic": "v0.61.0-sing-box-mod.16",
+  "candidate": "reusable SEC submission workspace",
+  "kernel_changes": false,
+  "production_tls_rx_change": false,
+  "branch": "lab/sec-transport-opt-20261224"
+}

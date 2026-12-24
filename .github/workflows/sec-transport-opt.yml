@@ -1,0 +1,129 @@
+name: SEC transport workspace candidate
+
+on:
+  push:
+    branches: [lab/sec-transport-opt-20261224]
+    paths: ['.github/sec-transport-opt/**', '.github/workflows/sec-transport-opt.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sec-transport-workspace-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      GOTOOLCHAIN: local
+      GOMAXPROCS: '2'
+      TAGS: with_quic,with_utls,with_clash_api,with_zxsec_slim,badlinkname,tfogo_checklinkname0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: .github/sec-transport-opt
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.26.11'
+          cache: false
+      - name: Restore exact currently installed core source
+        run: |
+          mkdir -p record artifacts native
+          git init core
+          git -C core remote add origin https://github.com/v62p7w24s9-pixel/sing-box-zte.git
+          git -C core fetch --depth=1 origin 7dc83ce5f2b4884a039b2561b5251a5762643831
+          git -C core checkout --detach FETCH_HEAD
+          test "$(git -C core rev-parse HEAD)" = 7dc83ce5f2b4884a039b2561b5251a5762643831
+          go version | tee record/go-version.txt
+          git -C core rev-parse HEAD > record/core-source.txt
+          cp .github/sec-transport-opt/input-manifest.json record/
+          echo "SHARED_LDFLAGS=$(tr '\n' ' ' < core/release/LDFLAGS)" >> "$GITHUB_ENV"
+      - name: Build unchanged native peer
+        run: |
+          cd core
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -p 2 -trimpath -tags "$TAGS" -ldflags "-s -w ${SHARED_LDFLAGS}" -o ../native/sing-box-stock ./cmd/sing-box
+      - name: Restore the installed HY2 integration in a private dependency copy
+        run: |
+          cd core
+          go mod download github.com/sagernet/quic-go
+          quic_src=$(go list -m -f '{{.Dir}}' github.com/sagernet/quic-go)
+          cp -a "$quic_src" "$GITHUB_WORKSPACE/quic-local"
+          chmod -R u+w "$GITHUB_WORKSPACE/quic-local"
+          cd "$GITHUB_WORKSPACE"
+          python3 .github/sec-transport-opt/prepare.py core quic-local record
+          git -C core diff > record/core.patch
+          cp quic-local/internal/handshake/quic_zxsec*.go record/
+      - name: Build installed baseline and record submission allocation cost
+        run: |
+          cd core
+          USE_UPX=0 EMIT_GZ=0 SINGBOX_VERSION=1.14.8-zxsec.2-hy2sec-auto bash scripts/build-zte-singbox.sh "$GITHUB_WORKSPACE/artifacts/sing-box-control-arm64"
+          cp ../.github/sec-transport-opt/batch_workspace_bench_test.go third_party/go-zx279133-sec/
+          cd third_party/go-zx279133-sec
+          GOGC=50 go test -p 2 -run '^$' -bench '^BenchmarkSECSubmit' -benchmem -count=3 | tee ../../../record/workspace-control-bench.txt
+          go test -p 2 -run '^$' -gcflags=-m=2 >../../../record/workspace-control-compiler.txt 2>&1
+      - name: Apply reusable per-leader submission workspace
+        run: |
+          python3 .github/sec-transport-opt/apply-workspace.py core record
+          gofmt -w core/third_party/go-zx279133-sec/batch_coalescer.go core/third_party/go-zx279133-sec/batch_workspace*.go
+      - name: Check registered hook, wire interoperability and deterministic session release
+        run: |
+          cd core
+          CGO_ENABLED=1 go test -race -p 2 -count=1 -tags "$TAGS" -ldflags "$SHARED_LDFLAGS" github.com/sagernet/quic-go/internal/handshake ./common/zxsec 2>&1 | tee ../record/native-tests.txt
+          CGO_ENABLED=1 go test -race -p 2 -count=1 -run '^TestZXSEC' -tags "$TAGS" -ldflags "$SHARED_LDFLAGS" github.com/sagernet/quic-go 2>&1 | tee ../record/connection-close-tests.txt
+          cd third_party/go-zx279133-sec
+          CGO_ENABLED=1 go test -race -p 2 -count=1 ./... 2>&1 | tee ../../../record/sdk-tests.txt
+          GOGC=50 go test -p 2 -run '^$' -bench '^BenchmarkSECSubmit' -benchmem -count=3 | tee ../../../record/workspace-candidate-bench.txt
+          go test -p 2 -run '^$' -gcflags=-m=2 >../../../record/workspace-candidate-compiler.txt 2>&1
+          python3 ../../../.github/sec-transport-opt/benchmark-report.py ../../../record
+      - name: Build exact candidate cores
+        run: |
+          cd core
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -p 2 -trimpath -tags "$TAGS" -ldflags "-s -w ${SHARED_LDFLAGS}" -o ../native/sing-box-candidate ./cmd/sing-box
+          USE_UPX=0 EMIT_GZ=0 SINGBOX_VERSION=1.14.8-zxsec.2-secbuf.1 bash scripts/build-zte-singbox.sh "$GITHUB_WORKSPACE/artifacts/sing-box-candidate-arm64"
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go test -c -p 2 -tags "$TAGS" -ldflags "$SHARED_LDFLAGS" -o ../native/handshake-arm64.test github.com/sagernet/quic-go/internal/handshake
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go test -c -p 2 -tags "$TAGS" -ldflags "$SHARED_LDFLAGS" -o ../native/connection-arm64.test github.com/sagernet/quic-go
+          (cd third_party/go-zx279133-sec && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go test -c -p 2 -o ../../../native/sec-sdk-arm64.test .)
+          mkdir -p cmd/sec-device-check
+          cp ../.github/sec-transport-opt/sec-device-check.go cmd/sec-device-check/main.go
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -p 2 -trimpath -o ../artifacts/sec-device-check-arm64 ./cmd/sec-device-check
+      - name: Test stock HY2 peer with TCP upload and download
+        run: python3 .github/sec-transport-opt/interop.py native/sing-box-stock native/sing-box-candidate record/interop
+      - name: Test native TLS and kTLS options with stock peer and full payload hashes
+        run: python3 .github/sec-transport-opt/tls_interop.py native/sing-box-stock native/sing-box-candidate record/tls-interop
+      - name: Verify ARM64 capability gate and missing-device fallback under QEMU
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-user
+          qemu-aarch64 native/sec-sdk-arm64.test -test.v -test.run '^(TestBatchCoalescer|TestWorkspace)' 2>&1 | tee record/arm64-workspace-tests.txt
+          qemu-aarch64 native/handshake-arm64.test -test.v -test.run '^TestZXSEC' 2>&1 | tee record/arm64-tests.txt
+          qemu-aarch64 native/connection-arm64.test -test.v -test.run '^TestZXSEC' 2>&1 | tee record/arm64-connection-close-tests.txt
+          qemu-aarch64 artifacts/sing-box-candidate-arm64 version | tee record/arm64-version.txt
+      - name: Record verified candidate hashes
+        run: |
+          cp .github/sec-transport-opt/README.md artifacts/
+          sha256sum artifacts/*-arm64 > artifacts/SHA256SUMS
+          gzip -6 -n -k artifacts/sing-box-candidate-arm64
+          gzip -6 -n -k artifacts/sing-box-control-arm64
+          printf '%s\n' "$GITHUB_RUN_ID" > record/run-id.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: sec-transport-candidates-${{ github.run_id }}
+          path: artifacts/
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: sec-transport-evidence-${{ github.run_id }}
+          path: record/
+          if-no-files-found: error
+          retention-days: 7
