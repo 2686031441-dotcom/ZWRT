@@ -1036,8 +1036,8 @@ function renderClientBandPills(c) {
 	} else if (c.conn_type === 'lan') {
 		out.push(pill('muted', (_('LAN · via') + ' ') + (c.ifname || 'br-lan')));
 	} else {
-		var b = c.band || '5G';
-		var tone = (b === 'MLO' || b === '6G') ? 'purple' : ((b === '2.4G') ? 'cyan' : 'accent');
+		var b = c.band || '';
+		var tone = (b === 'MLO' || b === '6G') ? 'purple' : ((b === '2.4G') ? 'cyan' : (b ? 'accent' : 'muted'));
 		var gen = (c.wifi_gen >= 4 && c.wifi_gen <= 7) ? (' · Wi-Fi ' + c.wifi_gen) : '';
 		out.push(pill(tone, (b || 'Wi-Fi') + gen));
 		if (c.vap_role === 'guest')
@@ -1123,7 +1123,10 @@ function openClientActionModal(client, currentNode, allNodes, onDone, onCancel) 
 				return;
 			}
 			ui.hideModal();
-			ui.addTimeLimitedNotification(null, E('p', {}, [ okMsg ]), 3000, 'notice');
+			if (res && res.warning)
+				ui.addTimeLimitedNotification(null, E('p', {}, [ okMsg + ' · ' + String(res.warning) ]), 10000, 'warning');
+			else
+				ui.addTimeLimitedNotification(null, E('p', {}, [ okMsg ]), 3000, 'notice');
 			if (typeof onDone === 'function')
 				onDone();
 		}).catch(function(err) {
@@ -1169,7 +1172,7 @@ function openClientActionModal(client, currentNode, allNodes, onDone, onCancel) 
 							action: 'set_pin',
 							target_node_id: pn,
 							pinned_band: pb
-						}, (pn || pb) ? _('Client AP binding policy saved and dispatched') : _('Client AP binding removed'));
+						}, (pn || pb) ? _('Client AP binding policy saved') : _('Client AP binding removed'));
 					}).catch(function(err) {
 						errEl.textContent = (err && err.message) ? err.message : _('Please check the input field format');
 						errEl.style.display = '';
@@ -1387,7 +1390,7 @@ function openAgentlessAdoptModal(opts, onDone, onCancel) {
 					cancelBtn.disabled = true;
 					okBtn.disabled = true;
 					okBtn.classList.add('spinning');
-					return callMeshAction({
+					var adoptPayload = {
 						cmd: 'enroll_ext_ap',
 						proto: pr,
 						host: ipVal,
@@ -1395,9 +1398,11 @@ function openAgentlessAdoptModal(opts, onDone, onCancel) {
 						vendor: o0.vendor || '',
 						model: o0.model || '',
 						username: pr === 'owrt_ubus' ? String(data.adopt.username || 'root').trim() : '',
-						password: pr === 'owrt_ubus' ? String(data.adopt.password || '') : '',
-						port: pr === 'owrt_ubus' ? Number(data.adopt.port || 80) : 0
-					}).then(function(res) {
+						password: pr === 'owrt_ubus' ? String(data.adopt.password || '') : ''
+					};
+					if (pr === 'owrt_ubus')
+						adoptPayload.port = Number(data.adopt.port || 80);
+					return callMeshAction(adoptPayload).then(function(res) {
 						cancelBtn.disabled = false;
 						okBtn.disabled = false;
 						okBtn.classList.remove('spinning');

@@ -210,7 +210,9 @@ static void sync_and_notify_sta_assoc(struct zmesh_agent_ctx *ag,
 				}
 			}
 		}
-		for (j = 0U; j < g_prev_sta_count; ++j) {
+		/* With a full list a missing client may only have been cut off */
+		for (j = 0U; j < g_prev_sta_count &&
+			     ag->sta_count < ZMESH_MAX_AGENT_STAS; ++j) {
 			bool still_here = false;
 			for (i = 0U; i < ag->sta_count && i < ZMESH_MAX_AGENT_STAS; ++i) {
 				uint8_t bss[6];
@@ -305,6 +307,7 @@ static void bh_tick(struct bh_run *b, struct zmesh_agent_ctx *ag, uint64_t now_m
 			     zmesh_bh_need_tap(&b->bh, now_ms));
 	zmesh_bh_sys_rx(&b->sys, &b->bh);
 	zmesh_bh_tick(&b->bh, now_ms, ag->controller_seen_ms);
+	zmesh_zwrt_reserve_uplink(b->bh.state >= ZMESH_BH_LISTEN ? b->bh.cfg.channel : 0U);
 }
 
 /* Not an agent any more */
@@ -314,6 +317,7 @@ static void bh_forget(struct bh_run *b, uint64_t now_ms)
 		(void)unlink(ZMESH_BH_CONF);
 	zmesh_bh_stop(&b->bh, now_ms);
 	zmesh_bh_tick(&b->bh, now_ms, 0ULL);
+	zmesh_zwrt_reserve_uplink(0U);
 	zmesh_bh_sys_sockets(&b->sys, false, false);
 }
 #endif
@@ -862,7 +866,7 @@ int main(int argc, char **argv)
 	}
 
 	if (dry_run_intent || apply_intent_now) {
-		struct zmesh_intent_ir intent;
+		static struct zmesh_intent_ir intent; /* too large for the stack */
 		char log_buf[160] = "";
 
 		if (!opt_ssid || !opt_ssid[0]) {
