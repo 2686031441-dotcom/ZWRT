@@ -1,0 +1,82 @@
+name: AV5 maintenance - exact 7.3.9 MTD module
+
+on:
+  push:
+    branches: ['av5/mtd-rw-7.3.9-20261226']
+    paths:
+      - '.github/workflows/av5-mtd-rw-7.3.9.yml'
+      - '.github/cloud-build/av5-mtd-rw-7.3.9/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: av5-mtd-rw-739-maintenance
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/av5/mtd-rw-7.3.9-20261226'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      CCACHE_COMPILERCHECK: content
+      CCACHE_MAXSIZE: 15G
+      SOURCE_DATE_EPOCH: '1797681942'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Prepare disposable build runner
+        run: |
+          bash .github/cloud-build/build.sh environment
+          sudo apt-get install -y --no-install-recommends kmod
+      - name: Fetch the exact source used by the installed AV5 firmware
+        run: bash .github/cloud-build/av5-mtd-rw-7.3.9/build.sh source
+      - name: Restore verified source downloads without saving new cache entries
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/zwrt-module-source/dl
+          key: zwrt-dl-v1-${{ runner.os }}-18b484bb2ec1b400af708a9f6201edaf6560519f
+          restore-keys: zwrt-dl-v1-${{ runner.os }}-
+      - name: Restore shared compiler results without changing the shared cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/zwrt-module-source/.ccache
+          key: av5-mtd-rw-readonly-${{ github.run_id }}
+          restore-keys: zwrt-ccache-v1-${{ runner.os }}-zte-zx279133-
+      - name: Reproduce original feeds and configuration
+        run: bash .github/cloud-build/av5-mtd-rw-7.3.9/build.sh configure
+      - name: Download and verify required source archives
+        run: bash .github/cloud-build/av5-mtd-rw-7.3.9/build.sh download
+      - name: Build host tools
+        run: bash .github/cloud-build/av5-mtd-rw-7.3.9/build.sh tools
+      - name: Build the original target toolchain
+        run: bash .github/cloud-build/av5-mtd-rw-7.3.9/build.sh toolchain
+      - name: Build original kernel symbols and require exact installed ABI
+        run: bash .github/cloud-build/av5-mtd-rw-7.3.9/build.sh kernel
+      - name: Build only the signed MTD module package
+        run: bash .github/cloud-build/av5-mtd-rw-7.3.9/build.sh module
+      - name: Check package signature, kernel dependency and module symbols
+        run: bash .github/cloud-build/av5-mtd-rw-7.3.9/build.sh verify
+      - name: Upload verified maintenance module
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: av5-mtd-rw-7.3.9-${{ github.run_id }}-${{ github.run_attempt }}
+          path: module-output/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload build diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: av5-mtd-rw-record-${{ github.run_id }}-${{ github.run_attempt }}
+          path: build-record/
+          if-no-files-found: warn
+          retention-days: 14
