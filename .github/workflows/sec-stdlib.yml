@@ -1,8 +1,8 @@
-name: SEC standard library isolated candidate
+name: SEC standard library lazy initialization candidate
 
 on:
   push:
-    branches: [lab/sec-stdlib-20261227]
+    branches: [lab/sec-stdlib-lazy-20261227]
     paths: ['.github/sec-stdlib/**', '.github/workflows/sec-stdlib.yml']
   workflow_dispatch:
 
@@ -62,12 +62,20 @@ jobs:
           cd core
           USE_UPX=0 EMIT_GZ=0 SINGBOX_VERSION=1.14.8-zxsec.2-secbuf.1 bash scripts/build-zte-singbox.sh "$GITHUB_WORKSPACE/artifacts/sing-box-baseline-arm64"
           git diff > ../record/baseline-core.patch
+      - name: Measure the first candidate construction overhead
+        run: |
+          cp -a core core-eager
+          python3 .github/sec-stdlib/eager/overlay.py core-eager stdlib-eager record/eager
+          cp .github/sec-stdlib/stdlib_ctor_bench_test.go core-eager/third_party/go-zx279133-sec/
+          cd core-eager/third_party/go-zx279133-sec
+          GOFLAGS="-overlay=$GITHUB_WORKSPACE/stdlib-eager/overlay.json" GODEBUG=cpu.all=off ZXSEC_STDLIB=0 go test -p 2 -run '^$' -bench '^BenchmarkStdlibConstructorShort' -benchmem -benchtime=200ms -count=3 | tee ../../../record/eager-constructor-bench.txt
       - name: Generate application-local Go overlay and shared SDK bridge
         run: |
           python3 .github/sec-stdlib/overlay.py core stdlib-overlay record
           echo "GOFLAGS=-overlay=$GITHUB_WORKSPACE/stdlib-overlay/overlay.json" >> "$GITHUB_ENV"
           mkdir -p core/cmd/stdlib-probe
           cp .github/sec-stdlib/stdlib-probe.go core/cmd/stdlib-probe/main.go
+          cp .github/sec-stdlib/stdlib_ctor_bench_test.go core/third_party/go-zx279133-sec/
           git -C core diff > record/candidate-core.patch
           cp .github/sec-stdlib/README.md artifacts/
       - name: Test standard library semantics and concurrent provider fallback
@@ -75,13 +83,14 @@ jobs:
           go test -p 2 crypto/cipher crypto/internal/fips140/aes/gcm 2>&1 | tee record/stdlib-tests.txt
           cd core/third_party/go-zx279133-sec
           GODEBUG=cpu.all=off ZXSEC_STDLIB=0 CGO_ENABLED=1 go test -race -p 2 -count=1 ./... 2>&1 | tee ../../../record/sdk-race-tests.txt
+          GODEBUG=cpu.all=off ZXSEC_STDLIB=0 go test -p 2 -run '^$' -bench '^BenchmarkStdlibConstructorShort' -benchmem -benchtime=200ms -count=3 | tee ../../../record/lazy-constructor-bench.txt
       - name: Test existing QUIC lifecycle and build candidates
         run: |
           cd core
           CGO_ENABLED=1 go test -race -p 2 -count=1 -tags "$TAGS" -ldflags "$SHARED_LDFLAGS" github.com/sagernet/quic-go/internal/handshake ./common/zxsec 2>&1 | tee ../record/quic-and-sdk-tests.txt
           CGO_ENABLED=1 go test -race -p 2 -count=1 -run '^TestZXSEC' -tags "$TAGS" -ldflags "$SHARED_LDFLAGS" github.com/sagernet/quic-go 2>&1 | tee ../record/close-tests.txt
           CGO_ENABLED=0 go build -p 2 -trimpath -tags "$TAGS" -ldflags "-s -w ${SHARED_LDFLAGS}" -o ../native/sing-box-candidate ./cmd/sing-box
-          USE_UPX=0 EMIT_GZ=0 SINGBOX_VERSION=1.14.8-zxsec.2-secstdlib.1 bash scripts/build-zte-singbox.sh "$GITHUB_WORKSPACE/artifacts/sing-box-candidate-arm64"
+          USE_UPX=0 EMIT_GZ=0 SINGBOX_VERSION=1.14.8-zxsec.2-secstdlib.2 bash scripts/build-zte-singbox.sh "$GITHUB_WORKSPACE/artifacts/sing-box-candidate-arm64"
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -p 2 -trimpath -o ../artifacts/stdlib-probe-arm64 ./cmd/stdlib-probe
           cd third_party/go-zx279133-sec
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go test -c -p 2 -o ../../../native/sdk-arm64.test .

@@ -30,12 +30,12 @@ def change_std(path, edits):
     changes.append({'path': path, 'before': hashlib.sha256(original).hexdigest(), 'after': hashlib.sha256(dst.read_bytes()).hexdigest()})
 
 change_std('crypto/internal/fips140/aes/gcm/gcm.go', [
-    ('\tgcmPlatformData\n', '\tgcmPlatformData\n\tzxsec *zxSecState\n\tzxsecBypass bool\n'),
+    ('\t"errors"\n', '\t"errors"\n\t"sync"\n'),
+    ('\tgcmPlatformData\n', '\tgcmPlatformData\n\tzxsec *zxSecState\n\tzxsecOnce sync.Once\n\tzxsecBypass bool\n'),
 ])
 change_std('crypto/internal/fips140/aes/gcm/gcm_asm.go', [
-    ('func initGCM(g *GCM) {\n\tif !supportsAESGCM {\n\t\treturn', 'func initGCM(g *GCM) {\n\tif !supportsAESGCM {\n\t\tg.zxsec = newZXSecState(g)\n\t\treturn'),
-    ('\t\tsealGeneric(out, g, nonce, plaintext, data)', '\t\tif g.zxsec != nil {\n\t\t\tif handled, _ := g.zxsec.crypt(out, nonce, plaintext, data, false); handled { return }\n\t\t}\n\t\tsealGeneric(out, g, nonce, plaintext, data)'),
-    ('\t\treturn openGeneric(out, g, nonce, ciphertext, data)', '\t\tif g.zxsec != nil {\n\t\t\tif handled, valid := g.zxsec.crypt(out, nonce, ciphertext, data, true); handled {\n\t\t\t\tif !valid { return errOpen }; return nil\n\t\t\t}\n\t\t}\n\t\treturn openGeneric(out, g, nonce, ciphertext, data)'),
+    ('\t\tsealGeneric(out, g, nonce, plaintext, data)', '\t\tif s := g.zxSecForPayload(len(plaintext)); s != nil {\n\t\t\tif handled, _ := s.crypt(out, nonce, plaintext, data, false); handled { return }\n\t\t}\n\t\tsealGeneric(out, g, nonce, plaintext, data)'),
+    ('\t\treturn openGeneric(out, g, nonce, ciphertext, data)', '\t\tif s := g.zxSecForPayload(len(ciphertext)-g.tagSize); s != nil {\n\t\t\tif handled, valid := s.crypt(out, nonce, ciphertext, data, true); handled {\n\t\t\t\tif !valid { return errOpen }; return nil\n\t\t\t}\n\t\t}\n\t\treturn openGeneric(out, g, nonce, ciphertext, data)'),
 ])
 for name, target in [('zxsec_bridge.go', 'crypto/internal/fips140/aes/gcm/zxsec_bridge.go'), ('zxsec_cipher.go', 'crypto/cipher/zxsec_cipher.go')]:
     dst = out / name

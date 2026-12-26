@@ -1,4 +1,10 @@
-# Experimental Go standard-library SEC bridge
+# Experimental Go standard-library SEC bridge with lazy initialization
+
+This revision creates the provider state and extracts/copies key material only
+on the first eligible payload. A short-only AEAD never allocates a provider state
+or copies a software fallback object. sync.Once publishes initialization safely;
+the fallback is constructed field-by-field and never copies synchronization state.
+The cloud run compares constructor allocations against the first eager candidate.
 
 Pinned core: sing-box-zte 7dc83ce5f2b4884a039b2561b5251a5762643831.
 Pinned toolchain: Go 1.26.11. Reconstruct the installed HY2 lifecycle and

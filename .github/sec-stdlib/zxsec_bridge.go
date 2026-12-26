@@ -6,7 +6,6 @@ import (
 	"crypto/internal/fips140"
 	"crypto/internal/fips140/aes"
 	"encoding/binary"
-	"sync"
 	"sync/atomic"
 )
 
@@ -28,11 +27,15 @@ func RegisterZXSECProvider(f func([]byte, ZXSECAEAD) (ZXSECAEAD, error)) {
 }
 
 type zxSecState struct {
-	once sync.Once
-	key []byte
-	fallback *GCM
-	provider *zxProvider
 	aead ZXSECAEAD
+}
+
+func (g *GCM) zxSecForPayload(n int) *zxSecState {
+	if n < 512 || g.zxsecBypass || zxProviderSlot.Load() == nil || fips140.Enabled || g.nonceSize != 12 || g.tagSize != 16 {
+		return nil
+	}
+	g.zxsecOnce.Do(func() { g.zxsec = newZXSecState(g) })
+	return g.zxsec
 }
 
 func newZXSecState(g *GCM) *zxSecState {
@@ -44,24 +47,18 @@ func newZXSecState(g *GCM) *zxSecState {
 	n := (len(ks)/4 - 7) * 4
 	if n != 16 && n != 24 && n != 32 { return nil }
 	key := make([]byte, n)
+	defer clear(key)
 	for i := 0; i < n/4; i++ { binary.BigEndian.PutUint32(key[i*4:], ks[i]) }
-	sw := *g
-	sw.zxsec = nil
-	sw.zxsecBypass = true
-	return &zxSecState{key: key, fallback: &sw, provider: p}
+	// Construct the genuine software object without copying synchronization
+	// state from the live GCM. No fallback object exists for short-only users.
+	sw := &GCM{cipher: g.cipher, nonceSize: g.nonceSize, tagSize: g.tagSize,
+		gcmPlatformData: g.gcmPlatformData, zxsecBypass: true}
+	a, err := p.new(key, sw)
+	if err != nil || a == nil { return nil }
+	return &zxSecState{aead: a}
 }
 
 func (s *zxSecState) crypt(out, nonce, src, aad []byte, decrypt bool) (handled, valid bool) {
-	n := len(src)
-	if decrypt { n -= 16 }
-	// Match the installed PD0 threshold. Small messages remain genuine software.
-	if n < 512 { return false, false }
-	s.once.Do(func() {
-		s.aead, _ = s.provider.new(s.key, s.fallback)
-		clear(s.key)
-		s.key = nil
-	})
-	if s.aead == nil { return false, false }
 	if decrypt {
 		v, err := s.aead.Open(out[:0], nonce, src, aad)
 		if err != nil { return true, false }
