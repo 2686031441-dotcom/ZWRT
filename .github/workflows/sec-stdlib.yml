@@ -1,0 +1,116 @@
+name: SEC standard library isolated candidate
+
+on:
+  push:
+    branches: [lab/sec-stdlib-20261227]
+    paths: ['.github/sec-stdlib/**', '.github/workflows/sec-stdlib.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sec-stdlib-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      GOTOOLCHAIN: local
+      GOMAXPROCS: '2'
+      TAGS: with_quic,with_utls,with_clash_api,with_zxsec_slim,badlinkname,tfogo_checklinkname0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            .github/sec-transport-opt
+            .github/sec-stdlib
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.26.11'
+          cache: false
+      - name: Restore pinned core and unmodified protocol peer
+        run: |
+          mkdir -p record artifacts native
+          git init core
+          git -C core remote add origin https://github.com/v62p7w24s9-pixel/sing-box-zte.git
+          git -C core fetch --depth=1 origin 7dc83ce5f2b4884a039b2561b5251a5762643831
+          git -C core checkout --detach FETCH_HEAD
+          test "$(git -C core rev-parse HEAD)" = 7dc83ce5f2b4884a039b2561b5251a5762643831
+          go version | tee record/go-version.txt
+          echo "SHARED_LDFLAGS=$(tr '\n' ' ' < core/release/LDFLAGS)" >> "$GITHUB_ENV"
+          cd core
+          CGO_ENABLED=0 go build -p 2 -trimpath -tags "$TAGS" -ldflags "-s -w $(tr '\n' ' ' < release/LDFLAGS)" -o ../native/sing-box-stock ./cmd/sing-box
+      - name: Reconstruct installed HY2 and workspace baseline
+        run: |
+          cd core
+          go mod download github.com/sagernet/quic-go
+          quic_src=$(go list -m -f '{{.Dir}}' github.com/sagernet/quic-go)
+          cp -a "$quic_src" "$GITHUB_WORKSPACE/quic-local"
+          chmod -R u+w "$GITHUB_WORKSPACE/quic-local"
+          cd "$GITHUB_WORKSPACE"
+          python3 .github/sec-transport-opt/prepare.py core quic-local record
+          python3 .github/sec-transport-opt/apply-workspace.py core record
+          cd core
+          USE_UPX=0 EMIT_GZ=0 SINGBOX_VERSION=1.14.8-zxsec.2-secbuf.1 bash scripts/build-zte-singbox.sh "$GITHUB_WORKSPACE/artifacts/sing-box-baseline-arm64"
+          git diff > ../record/baseline-core.patch
+      - name: Generate application-local Go overlay and shared SDK bridge
+        run: |
+          python3 .github/sec-stdlib/overlay.py core stdlib-overlay record
+          echo "GOFLAGS=-overlay=$GITHUB_WORKSPACE/stdlib-overlay/overlay.json" >> "$GITHUB_ENV"
+          mkdir -p core/cmd/stdlib-probe
+          cp .github/sec-stdlib/stdlib-probe.go core/cmd/stdlib-probe/main.go
+          git -C core diff > record/candidate-core.patch
+          cp .github/sec-stdlib/README.md artifacts/
+      - name: Test standard library semantics and concurrent provider fallback
+        run: |
+          go test -p 2 crypto/cipher crypto/internal/fips140/aes/gcm 2>&1 | tee record/stdlib-tests.txt
+          cd core/third_party/go-zx279133-sec
+          GODEBUG=cpu.all=off ZXSEC_STDLIB=0 CGO_ENABLED=1 go test -race -p 2 -count=1 ./... 2>&1 | tee ../../../record/sdk-race-tests.txt
+      - name: Test existing QUIC lifecycle and build candidates
+        run: |
+          cd core
+          CGO_ENABLED=1 go test -race -p 2 -count=1 -tags "$TAGS" -ldflags "$SHARED_LDFLAGS" github.com/sagernet/quic-go/internal/handshake ./common/zxsec 2>&1 | tee ../record/quic-and-sdk-tests.txt
+          CGO_ENABLED=1 go test -race -p 2 -count=1 -run '^TestZXSEC' -tags "$TAGS" -ldflags "$SHARED_LDFLAGS" github.com/sagernet/quic-go 2>&1 | tee ../record/close-tests.txt
+          CGO_ENABLED=0 go build -p 2 -trimpath -tags "$TAGS" -ldflags "-s -w ${SHARED_LDFLAGS}" -o ../native/sing-box-candidate ./cmd/sing-box
+          USE_UPX=0 EMIT_GZ=0 SINGBOX_VERSION=1.14.8-zxsec.2-secstdlib.1 bash scripts/build-zte-singbox.sh "$GITHUB_WORKSPACE/artifacts/sing-box-candidate-arm64"
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -p 2 -trimpath -o ../artifacts/stdlib-probe-arm64 ./cmd/stdlib-probe
+          cd third_party/go-zx279133-sec
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go test -c -p 2 -o ../../../native/sdk-arm64.test .
+      - name: Verify stock HY2 and TLS peer interoperability
+        run: |
+          python3 .github/sec-transport-opt/interop.py native/sing-box-stock native/sing-box-candidate record/hy2-interop
+          python3 .github/sec-transport-opt/tls_interop.py native/sing-box-stock native/sing-box-candidate record/tls-interop
+      - name: Verify ARM64 fallback under QEMU
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-user
+          GODEBUG=cpu.all=off ZXSEC_STDLIB=0 qemu-aarch64 native/sdk-arm64.test -test.v -test.run '^(TestStdlibProviderContract|TestBatchCoalescer|TestWorkspace)' 2>&1 | tee record/arm64-tests.txt
+          ZXSEC_STDLIB=0 STDLIB_PROBE_QUICK=1 qemu-aarch64 artifacts/stdlib-probe-arm64 2>&1 | tee record/arm64-probe.txt
+          qemu-aarch64 artifacts/sing-box-candidate-arm64 version | tee record/arm64-version.txt
+      - name: Record verified artifacts
+        run: |
+          sha256sum artifacts/*-arm64 > artifacts/SHA256SUMS
+          printf '%s\n' "$GITHUB_RUN_ID" > record/run-id.txt
+          gzip -6 -n -k artifacts/sing-box-candidate-arm64
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: sec-stdlib-candidates-${{ github.run_id }}
+          path: artifacts/
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: sec-stdlib-evidence-${{ github.run_id }}
+          path: record/
+          if-no-files-found: error
+          retention-days: 7
