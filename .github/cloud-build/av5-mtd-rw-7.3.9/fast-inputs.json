@@ -1,0 +1,399 @@
+{
+  "source_commit": "18b484bb2ec1b400af708a9f6201edaf6560519f",
+  "source_archive_sha256": "5208a425f39e6e20ec33bf63f06f8ff04e20d272eb3e2d5e47d87bb3e75a7947",
+  "reference_run": 51908420853,
+  "reference_commit": "189d1a3c6300d9a777ddd80cb895ed69e78e502e",
+  "reference_artifact": 17899054422,
+  "reference_artifact_sha256": "be5c098e3c65ac29cf975ea0d8fd44482bfecab11e7670e61cbc10c0e65d6648",
+  "reference_files": {
+    "kernel.config": "66f10513919ed367c3425693417dbf94d5396a69f3e2997bac38a068b24dfccf",
+    "Module.symvers": "329e4bfe984359f8c2c29decdd8064ecf4e4589854b3af9c493c8dc3bb372e24",
+    "kernel.vermagic": "2bf5a4e1f203f658342d491aa083f45cd09d91461ae2e1d047f8b3d6ac4055fe",
+    "source-commit.txt": "24249d67a21cc4552871a7e36976db1307145855057715fca7e082455e195cf3",
+    "full.config": "40937e0950b93d3e96434f59583ddbbef07ec4c7c721a163abe503a619c459e4"
+  },
+  "patches": [
+    {
+      "path": "target/linux/generic/pending-7.3/731-net-permit-ieee80211_ptr-even-with-no-CFG82111-suppo.patch",
+      "sha256": "0c2fb8f104c22bdf013e299eb814f828d46aaf2ef94ae2e2989957e98ff8eae7"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/100-clk-zx279133.patch",
+      "sha256": "521817f73dde080a3a230a4e707b90c2c1eb9e8dafa597f0616669bd94b67a6d"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/105-arm64-dts-enable-zte-subdir.patch",
+      "sha256": "897e52db2c0706d712936ddcaa4f35c1c4d56152169c306894bf7b3aa1d92f61"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/110-pinctrl-zx279133.patch",
+      "sha256": "4cc833a9c72f5af40a6f2b46935c8bd8a1cb5d864d668ed0032de0f9149a19e1"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/120-gpio-zx279133.patch",
+      "sha256": "aff98abb0d09d83ad7239e39be85adaa8c4222e45f53c5c7d8b618c39c35ab40"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/130-pwm-zx279133.patch",
+      "sha256": "8b7274dbe1416fcb735ba496be6b57738329427a0967d2ec3396d1fe615c1f3b"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/140-watchdog-zx279133.patch",
+      "sha256": "c3aa164c05cd321fd0d34d4d7ffa1e533f29be57e6634cb39adfacd39cb8949a"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/150-hwmon-zx279133-pvt.patch",
+      "sha256": "f6527b1ef47f7d6474caeaae7d949d5d10db297e6a7d7f56053b5bbb8aab5ede"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/160-nvmem-zx279133-efuse.patch",
+      "sha256": "28b4ec0ac4e3efb3b678db101d281d3bd038c9906f39fdc2cdfe3d22cddae140"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/170-nvmem-sr1010-tags.patch",
+      "sha256": "f1b007492e367ffd8830e1d122a32f63556039c05580545734ce52583d12d605"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/180-spi-zx279133-sfc.patch",
+      "sha256": "3b7fe92723d7ce563f24555bfd1be97952b24a40013013e539d115e67e5aab76"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/181-spi-zx279133-ssp.patch",
+      "sha256": "c1c5970a0cac11652ceb0744aaf56a0f1b7c61fd64a035feb78ec5ceb8424b17"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/190-mtd-sr1010-spinand.patch",
+      "sha256": "9e54925397e57d9a02ffc0a2dac0e69af1369a28afce2a29c8a23997475ccd30"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/195-jffs2-shared-plugin.patch",
+      "sha256": "b32e3787d037afecdbc9789137c06a75f99bbd42efcf197ec93e11b3c5978041"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/200-kobject-firmware-uevent.patch",
+      "sha256": "e3c19dd5535e44c21b9dd2c8887c58ae803df6728ed7497198f34f0e9ff4d292"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/210-soc-zx279133-boot-slots.patch",
+      "sha256": "f0dfd8800a0614108984b382af0fc4cb6dec3e44c4b2333b54b91d59eb283d0b"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/220-serial-pl011-zx279133.patch",
+      "sha256": "99e345e33e029687280333a739c9192af13aff10bf878c2339a6677e26c3a55b"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/230-usb-xhci-zx279133.patch",
+      "sha256": "a9815733dfa8cdfe112c3839dbbaa7199e319f3d6e3a416769c88a7270c7cdce"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/231-net-usb-r8152-fix-inaccessible-urb-cleanup-and-lpm.patch",
+      "sha256": "ee80614fd786e06678797e63061f9a31c67056cf35b429beef9622b7cea5ee34"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/240-phy-zx279133-serdes.patch",
+      "sha256": "546abce5fc31fc63ccaa9417ee17d2bc56922726b0dbd97dd21dc0ff8dcf1349"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/242-pci-zx279133-pcie.patch",
+      "sha256": "201e1bc171a3b97a019e871f5039624c47b0f26ff64cefdc76814bf37f297e4d"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/250-mdio-zx279133.patch",
+      "sha256": "d105efc03d5cea66cfa6cf8b7df737a16da8fd5b224ab91f38d400bcbeaf9663"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/255-i2c-zx279133.patch",
+      "sha256": "7b8235d306f8c391f67ae828ece18a76d2b4f808a6f56701b9ffa5c586ce868a"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/256-hwmon-tmi7604-pse.patch",
+      "sha256": "bb807087a4e01a426317af089e08fc667746178b8b55b741fc11577bba2db5b0"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/257-crypto-zx279133-ipsec.patch",
+      "sha256": "4c21df4aaac8482055d64c8817ac601462844c9b219acdb8e7b2618210cd5074"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/258-crypto-zx279133-ipsec-ktls-opt.patch",
+      "sha256": "d9cf917b5e3ab3b81d1e9a52c61ee6e84a23d4bcac6a588f1a7adeec92b30510"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/260-net-phy-zx279051.patch",
+      "sha256": "b0addff4baa292a9887eab86dd684563c95d179b919d648790fae5354ec749ec"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/262-mtd-zxic-denali-nand.patch",
+      "sha256": "e9ac07f7d661f2d90885ecd26ae3ce75fa8ba2227bd30d6d9bed50bb6e01d696"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/264-mtd-of-concat-driver.patch",
+      "sha256": "163f2475287c3b5817ee064989a19e7a4cdfb8e06bca96e18426890044d1bb4f"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/265-mtd-ubi-auto-rootfs-ubiblock.patch",
+      "sha256": "9607ebc89b3ac4b88d50581766b0e2b39cd877e94797edd744c33fa697b6cb59"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/266-net-phy-skip-MMD30-for-RTL8221B-when-reading-C45-IDs.patch",
+      "sha256": "ad400e3c722a59050851290f93abe0eb707fc59613c12eb0108baed03c12659a"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/267-net-phy-c45-fallback-detect-zx279051.patch",
+      "sha256": "e3538599b52e55f19ed6041b97e9d95a98027e245b6a8c3d56c843cb32d8d28f"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/270-net-pcs-xpcs-zx279133.patch",
+      "sha256": "36b5710be5fb4afc117822f83ee7b5bc564b82295156dd8e0c6de09d3477281b"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/280-net-macvlan-offload-path.patch",
+      "sha256": "6ced48bfe8d3190ddc54d5d62a1f2ec1a9da139d1a148f21208d50b0c7aea7f5"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/285-net-tunnel-forward-path.patch",
+      "sha256": "720490ba57674f808a33793c7c07cbb26dfd3ab84c610d0899e3614fafe01b61"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/286-net-tun-npu-direct-fastpath.patch",
+      "sha256": "08b13b5fd12b54099babf626c7e84d2675ec994b776f721de30058c5ca26cb13"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/290-net-dsa-zx279133-tagging.patch",
+      "sha256": "61962872661dca8cf6efcb56771665e7ad23ef1799e401ab083ce7a160e84644"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/300-netfilter-flowtable-lifecycle.patch",
+      "sha256": "64d3ff88c47a5e1c5d93e5079fd57082afd6f1024ef89613587c6fc99a41da48"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/310-netfilter-flowtable-client-stats.patch",
+      "sha256": "55ad594bac3bc711b690303ada866222e8060e5dc87b1dc696d61315761b2ab8"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/315-netfilter-skip-unused-upper-device-accounting.patch",
+      "sha256": "f3eb6142f841dd4d62f0ba7e188c489ce855bd240e2ea3ed2bbf16597e14e625"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/316-netfilter-client-conntrack-quota.patch",
+      "sha256": "86b445ffc1841195e6719a80dc98e86d5c6ad82de037ee599d5766166fca2c50"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/317-netfilter-flowtable-sqm-learn.patch",
+      "sha256": "03768a29cb91da8e3bb2ee68fdc8984d49c63523fc5aa82696bdcb1379efcb69"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/318-netfilter-l1-l2-funnel-tuning.patch",
+      "sha256": "b6ba584221b9528190645b68d39f3cff241ea91eeaa250153ac76b8308e35daf"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/319-netfilter-flowtable-tunnel-offload.patch",
+      "sha256": "c559f38aa900fbc417ae91bc9dc9f227b1c94d18424e871d612ee9e77fb60d57"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/320-net-zx279133-npu-interfaces.patch",
+      "sha256": "8448c02683ff2eb4d3a39d0b8d7ca7efe32fde7ebbf7a5758b862355b15d0acb"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/321-net-wifi-npu-direct-fastpath.patch",
+      "sha256": "59bb17374ae02ea49a232427eb2219e6dda3fb8af006a8d4ad39620bfb21a930"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/330-net-zx279133-npu-datapath.patch",
+      "sha256": "587fc0c786972997831d0f1f74b7aba71b93caf511e2b62b37cf6965795ac70a"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/340-net-zx279133-npu-tables.patch",
+      "sha256": "eafad0b4bab30dc478ba733a34087b0068025a018bb784bf39bcc58ef17507d2"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/350-net-zx279133-npu-host.patch",
+      "sha256": "eede613ff687c6e5c5b9021d7d0d8c9eede6f7c3c0b911f1de4ed60b03d478b9"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/360-net-zx279133-npu-qos.patch",
+      "sha256": "2b8c32b1486471b86ec38734371c7f3aabe4fc707348668cdfd18a22f57bb204"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/369-net-bridge-export-fdb-replay-and-stp-rcu.patch",
+      "sha256": "b7ddf621050b9ef37c6eff1502aea3525d683292a49858bf82c5a26c7934283b"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/370-net-zx279133-npu-rule-api.patch",
+      "sha256": "7339749aee4fc4d8ceeaa087cf69866e88ecf973fccf2defe8d0349090e8f249"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/380-net-zx279133-fnoffload.patch",
+      "sha256": "b532f6dcec7a42edd44055cddfa6e5ca921e53920bb3b22750dde133df02d28c"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/390-net-zx279133-lan-conduit.patch",
+      "sha256": "0f9e99191d3e69b1ef01e18a7f848a36f6232e8b8c4157770e5a218569ed1078"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/400-net-zx279133-rtl8372n.patch",
+      "sha256": "378bb743ceb08096716456ef78eb6fa6db1fa4be8367f357d8ec63b89fbc03c7"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/405-net-zx279133-direct-ge.patch",
+      "sha256": "1795a44c798b01621d2eb19a2b7c78367067364d3e0aa4e268357454f8414bef"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/406-net-zx279133-direct-multiport-wan.patch",
+      "sha256": "55b3bb1d1369b7ac5599ba3c3f4e05b25cc01cd09e581e1c2ef3dc33607095ef"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/410-net-zx279133-build-bindings.patch",
+      "sha256": "dae6541ead95472c0d713064c1c18e0140bfe66f4946741aa379421a61035d0e"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/420-net-zx279133-pon.patch",
+      "sha256": "a43cd7aa0f5f32b02084730321aac6257eda9feebfdff72a4b0b8b5bdd73005e"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/425-net-zx279133-ctl-ioctl.patch",
+      "sha256": "0df061daba1d977b715ca5fa93388bbb6a304d7ba57ea6b59e43e39ead31a1ca"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/428-net-zx279133-wifi-woe-offload.patch",
+      "sha256": "8f6b5773df0d11ad12dcfdc2493580296e3789d750718ee0c2121c46440d2fff"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/431-net-zx279133-10gbaser-qmg32b-companion.patch",
+      "sha256": "73386f4f57606f68264c112cd957cd609beed933f35db522997a8bf5d29016ac"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/432-net-zx279133-qca-woe-offload.patch",
+      "sha256": "1af71a727cf86444916f287679c701c5ce1cd37ea11ebd5d8898c31a64ebf2ab"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/433-mfd-zx279201.patch",
+      "sha256": "9f68b2f2766dbfb59697094e32934ccad5c4740df82cb85072e730456b771ef3"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/434-net-zx279133-d14-v2-l3-mac-up-plcr.patch",
+      "sha256": "8a04a46fcc13de79266e40d326d25b8d69993ccfe2c73e1bc42a270f9a8e5a51"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/435-net-zx279133-usb-wan-npu-offload.patch",
+      "sha256": "8144656133eda230c75b9ca036cc4c98c6aa5bbdedb341c4fb75a637815a41de"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/436-leds-zx279133-sr.patch",
+      "sha256": "62016c496a3b709bf820964d124c6e0d0ad8c9d19698ae9dc7f0efed3546f1e3"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/573-base-allow-out-of-tree-device-coredump.patch",
+      "sha256": "01535ffa1e9219c194f1ddd9253424a99fa3b17b857224cc3a87e5fc153d1191"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/700-leds-netdev-hardware-offload.patch",
+      "sha256": "fc16121fe29db272743289e97e79015732ed855f6828e9b46ff37e2f95c123d8"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/710-net-phy-mxl-gpy-probe-diagnostics.patch",
+      "sha256": "18d8462b73f3041987e168cff5f68fb0128c2ae24c4690098b8cb9a37cd4b68a"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/711-net-phy-mxl-gpy-soft-reset.patch",
+      "sha256": "3b714c1b4a5bbe320ef91f1d06def336b2a8556819d88c128e7517a2580481b2"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/720-hostprogs-macos-portability.patch",
+      "sha256": "6ae7dd507a5994eff462ec04bbaed60f065dc2a9a6873d62b680a279f18be799"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/721-net-zx279133-tx-completion-reclaim.patch",
+      "sha256": "1265b0c5c8dfcc5f740e38ec55ba5760ffecff99b7cd207113a0e4ec92060dc4"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/722-net-zx279133-l2br-epon-untagged.patch",
+      "sha256": "68768b30bbf76c863389ac40b1843b4b13576885ee8bfec1cbb0d1c265fd76d8"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/723-net-zx279132-g7615-wired-bringup.patch",
+      "sha256": "1a5142aca316351bc7b1dd2965a324f3e80ebf74c300bdd7f597a1b05953a7cd"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/724-net-zx279133-dsa-bridge-vlan-offload.patch",
+      "sha256": "509fe5c409e044373f77ea1d55f34d42568029b34eea66e572ae1a9b38dcf67c"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/725-net-zx279133-tx-bql-batch-completions.patch",
+      "sha256": "a848771c8e2c97018443bd7055261952e1411c2b86a3dd9a0b9a639e78cacf2a"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/726-net-zx279133-zx201-hw-csum.patch",
+      "sha256": "8c257ee5af52bde1d578526d5efad9c70a189814c324d41bf57c79cbd33d2b3f"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/727-net-zx279133-sqm-queue-stats.patch",
+      "sha256": "c0d7bb9223841a99aa44246ce5647e58a8ed802811d1db1cdc495968c2eaa697"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/728-net-zx279133-rtl8221b-serdes-sopc-fix.patch",
+      "sha256": "5c71e9bdacc1b75c2cf4f67e0d47c1d8da8d0be338daf4012f30c13bdd3fd64b"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/729-net-zx279132-g7615-coldboot-ppu-prolog.patch",
+      "sha256": "41d0c11d405f8dd7864b561c9f61d548b5378fbcc137a1ad90b8429ed9330ad7"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/730-net-zx279133-expose-zx201-uni57-as-lan1.patch",
+      "sha256": "ef552a1891fd84239ffa1cd4b19e4197b8521dddd2b986308f2757ac1b62c62d"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/732-net-zx279133-sqm-pon-shaper-red-ctrl-q0.patch",
+      "sha256": "3637a323347616714f4549ed752ea7d13e58dc1dbfe2f796cb98c93da5193280"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/733-net-zx279133-sgmii-post-switch-rearm.patch",
+      "sha256": "98eb9be4bb0480cfea2cc625bf39a7aff9320f0adda419d290971edb0ea244be"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/734-net-zx279133-rtl8221b-xmac0-link-fix.patch",
+      "sha256": "09cda460df0ac593a0940a189c6f83c6c675718ae6e4efbe325e37870798ccaf"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/735-net-zx279133-ppu-slot-replan.patch",
+      "sha256": "5fb24247ce25f9b680cf60e62ac6910ae1644a18e08c34d95cc6b281e0c0685a"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/736-netfilter-flowtable-stacked-tunnel-gso-sqm.patch",
+      "sha256": "3f5bf7cc63a8ff9bf5b3343ccdd02596052d96479d84104899721b89a3031a21"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/737-net-zx279133-v3-zfp-debrand-phy-pon-tnl-mesh.patch",
+      "sha256": "a94cfdc5ef5ee2d542f8f3f6281422e26aea73e473142b6ea73a379b71b92269"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/738-net-zx279133-gpon-dual-bob-and-omci-crc.patch",
+      "sha256": "130ec6e39b8060f055a6cad2ec5468a23ef8f77aabb1f0ae7703fe7d30d708d2"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/739-net-zx279133-fttr-uni56-datapath.patch",
+      "sha256": "c594cd7c88bce450876253db07cd58541766414d0dd090b8bef4d473d422b42f"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/740-net-zx279133-native-multicast-offload.patch",
+      "sha256": "9c01f62ec9f0ed2c0591109769c31b6432ecc4da4a555677e8635c903fe5e717"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/741-net-zx279132-g7615-wan-lan-up-port.patch",
+      "sha256": "6c91469a88f476898f80c0e4e8e221073ccd1abeeee056db2e1762f61e443320"
+    },
+    {
+      "path": "target/linux/zte/patches-7.3/952-net-conntrack-events-support-multiple-registrant.patch",
+      "sha256": "89b3f0ffcfada33fc0b86923569b6a77737448ad35844b99c011f00b3b983524"
+    }
+  ],
+  "kernel_archive_sha256": "0b4e36affa68dcfe85fee4575e1760060fbf5d47b1794d63f9509c1a5dcc34ae",
+  "kernel_version": "7.3.9",
+  "kernel_abi": "6e9f98c8ca76ee6e4a86712745f46733",
+  "module_vermagic": "7.3.9 SMP preempt mod_unload aarch64",
+  "toolchain_url": "https://downloads.openwrt.org/releases/25.12.0/targets/mediatek/filogic/openwrt-toolchain-25.12.0-mediatek-filogic_gcc-14.3.0_musl.Linux-x86_64.tar.zst",
+  "toolchain_sha256": "8e778e926a4b2d6e7847aff10bf72bbaad95ae91ccfdb71e76058cc750588c14",
+  "apk_source_commit": "b5a31c0d865342ad80be10d68f1bb3d3ad9b0866",
+  "apk_source_sha256": "598056e338fa96af030b0f6f2127cc7df151e6f078b0e44a5cae95cc4bba1f79",
+  "module_source_commit": "e87767395a6d27380196702f5f7bf98e92774f3f",
+  "module_source_sha256": "8d69d4a58bdb628e97ba13902f21355adafca129934598f9243495d621049073"
+}

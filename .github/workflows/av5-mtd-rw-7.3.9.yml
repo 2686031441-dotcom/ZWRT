@@ -10,6 +10,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: av5-mtd-rw-739-maintenance
@@ -23,48 +24,36 @@ jobs:
   build:
     if: github.ref == 'refs/heads/av5/mtd-rw-7.3.9-20261226'
     runs-on: ubuntu-22.04
-    timeout-minutes: 180
+    timeout-minutes: 90
     env:
       DEBIAN_FRONTEND: noninteractive
-      CCACHE_COMPILERCHECK: content
-      CCACHE_MAXSIZE: 15G
       SOURCE_DATE_EPOCH: '1797681942'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Prepare disposable build runner
+      - name: Prepare module-only build dependencies
         run: |
-          bash .github/cloud-build/build.sh environment
-          sudo apt-get install -y --no-install-recommends kmod
-      - name: Fetch the exact source used by the installed AV5 firmware
-        run: bash .github/cloud-build/av5-mtd-rw-7.3.9/build.sh source
-      - name: Restore verified source downloads without saving new cache entries
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential bc bison flex \
+            libelf-dev libssl-dev zlib1g-dev python3 python3-pip ninja-build fakeroot \
+            kmod curl xz-utils zstd patch git rsync gawk pkg-config openssl wget ca-certificates
+      - name: Verify and restore original kernel configuration and symbols
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/cloud-build/av5-mtd-rw-7.3.9/build-fast.sh references
+      - name: Restore verified source downloads without saving cache entries
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
-          path: ${{ runner.temp }}/zwrt-module-source/dl
+          path: ${{ runner.temp }}/zwrt-source/dl
           key: zwrt-dl-v1-${{ runner.os }}-18b484bb2ec1b400af708a9f6201edaf6560519f
           restore-keys: zwrt-dl-v1-${{ runner.os }}-
-      - name: Restore shared compiler results without changing the shared cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: ${{ runner.temp }}/zwrt-module-source/.ccache
-          key: av5-mtd-rw-readonly-${{ github.run_id }}
-          restore-keys: zwrt-ccache-v1-${{ runner.os }}-zte-zx279133-
-      - name: Reproduce original feeds and configuration
-        run: bash .github/cloud-build/av5-mtd-rw-7.3.9/build.sh configure
-      - name: Download and verify required source archives
-        run: bash .github/cloud-build/av5-mtd-rw-7.3.9/build.sh download
-      - name: Build host tools
-        run: bash .github/cloud-build/av5-mtd-rw-7.3.9/build.sh tools
-      - name: Build the original target toolchain
-        run: bash .github/cloud-build/av5-mtd-rw-7.3.9/build.sh toolchain
-      - name: Build original kernel symbols and require exact installed ABI
-        run: bash .github/cloud-build/av5-mtd-rw-7.3.9/build.sh kernel
-      - name: Build only the signed MTD module package
-        run: bash .github/cloud-build/av5-mtd-rw-7.3.9/build.sh module
-      - name: Check package signature, kernel dependency and module symbols
-        run: bash .github/cloud-build/av5-mtd-rw-7.3.9/build.sh verify
+      - name: Verify prebuilt GCC and test signed APK creation
+        run: bash .github/cloud-build/av5-mtd-rw-7.3.9/build-fast.sh tools
+      - name: Prepare original patched kernel without a full kernel rebuild
+        run: bash .github/cloud-build/av5-mtd-rw-7.3.9/build-fast.sh kernel
+      - name: Build MTD module and verify signed APK and exact kernel compatibility
+        run: bash .github/cloud-build/av5-mtd-rw-7.3.9/build-fast.sh module
       - name: Upload verified maintenance module
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -72,6 +61,19 @@ jobs:
           path: module-output/
           if-no-files-found: error
           retention-days: 14
+      - name: Preserve unverified module candidate after validation failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: av5-mtd-rw-unverified-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            module-output/*.apk
+            module-output/*.ko
+            module-output/keys/public-key.pem
+            module-output/*.txt
+            module-output/*.json
+          if-no-files-found: warn
+          retention-days: 3
       - name: Upload build diagnostics
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
