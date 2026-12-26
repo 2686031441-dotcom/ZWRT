@@ -66,11 +66,11 @@ func (s *zxSecState) crypt(out, nonce, src, aad []byte, decrypt bool) (handled, 
 		v, err := s.aead.Open(out[:0], nonce, src, aad)
 		if err != nil { return true, false }
 		if len(v) != len(out) { panic("gcm: ZXSEC provider returned invalid length") }
-		copy(out, v)
+		if &out[0] != &v[0] { copy(out, v) }
 	} else {
 		v := s.aead.Seal(out[:0], nonce, src, aad)
 		if len(v) != len(out) { panic("gcm: ZXSEC provider returned invalid length") }
-		copy(out, v)
+		if &out[0] != &v[0] { copy(out, v) }
 	}
 	return true, true
 }

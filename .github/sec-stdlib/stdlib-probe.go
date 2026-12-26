@@ -100,6 +100,7 @@ func main() {
 		}
 	} }
 	for i := 0; i < 6; i++ { runtime.GC(); time.Sleep(25*time.Millisecond) }
+	if sec.SnapshotStdlibSEC().ActiveSessions != 0 { panic("standard-library sessions not reclaimed after bounded GC check") }
 	h := sha256.Sum256([]byte("standard-library shared SDK probe passed"))
 	_ = enc.Encode(map[string]any{"correctness":"passed","proof_sha256":hex.EncodeToString(h[:]),"stdlib":sec.SnapshotStdlibSEC(),"dataplane":sec.SnapshotTelemetry()})
 	fmt.Fprintln(os.Stderr,"STDLIB_PROBE_COMPLETE")

@@ -18,7 +18,8 @@ slot-pressure fallback remain in the SDK. No waiting timer is introduced.
 
 Existing QUIC sessions retain explicit owner-driven close. Extra standard-library
 objects follow the existing SDK finalizer as the Go AEAD interface has no Close
-method; this candidate must also be checked for session pressure and GC recovery
+method; added sessions have a 64-session ceiling and separate active/released
+counters. This candidate must also be checked for session pressure and GC recovery
 before any promotion. ZXSEC_STDLIB=0 disables just the newly registered provider,
 retaining the already installed SDK hooks for an on/off comparison.
 

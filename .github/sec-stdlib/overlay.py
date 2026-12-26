@@ -69,6 +69,7 @@ shutil.copyfile(here / 'stdlib_bridge_test.go', sdk / 'stdlib_bridge_test.go')
 
 telemetry = core / 'common/zxsec/aead.go'
 text = telemetry.read_text()
+text = replace(text, 'return cipher.NewGCM(blk)', 'return cipher.NewGCMWithoutZXSEC(blk)')
 text = replace(text, '\tQUIC                 zx279133sec.QUICSECTelemetry', '\tStdlib               zx279133sec.StdlibSECTelemetry `json:"stdlib"`\n\tQUIC                 zx279133sec.QUICSECTelemetry')
 text = replace(text, '\t\tQUIC:                 zx279133sec.SnapshotQUICSEC(),', '\t\tStdlib:               zx279133sec.SnapshotStdlibSEC(),\n\t\tQUIC:                 zx279133sec.SnapshotQUICSEC(),')
 telemetry.write_text(text)
