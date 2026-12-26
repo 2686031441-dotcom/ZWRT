@@ -18,6 +18,7 @@ export const REQUIRED_FEATURE_FILES = [
   'etc/init.d/zmesh-agent', 'etc/init.d/zmeshd',
   'usr/share/luci/menu.d/luci-app-zmesh.json', 'usr/share/rpcd/ucode/luci.zmesh',
   'usr/libexec/ip-full', 'sbin/fw4',
+  'etc/uci-defaults/99-av5-fwupdate-model',
 ];
 export const FORBIDDEN_FEATURE_FILES = [
   'usr/sbin/zte-fttrd', 'etc/config/zte_fttr', 'etc/init.d/zte-fttrd',
@@ -66,7 +67,23 @@ export function updateImageName(revision, sourceSha) {
   return `g7615av5-lite-next-${revision}.bin`;
 }
 export function updateDefaults(repository) {
-  return `config fwupdate 'main'\n\toption auto_check '1'\n\toption repo '${repository}'\n\toption api_url '${channelUrl(repository)}'\n`;
+  return `config fwupdate 'main'\n\toption auto_check '1'\n\toption repo '${repository}'\n\toption api_url '${channelUrl(repository)}'\n\toption device_match '${PROFILE.device_match}'\n`;
+}
+export function updateMigration(repository) {
+  const url = channelUrl(repository);
+  return `#!/bin/sh
+# Keep saved proxy/mirror/check settings when upgrading this AV5 channel.
+case "$(cat /tmp/sysinfo/board_name 2>/dev/null)" in
+  zte,g7615av5|zte,zxhn-g7615av5) ;;
+  *) exit 0 ;;
+esac
+[ "$(uci -q get fwupdate.main.repo)" = '${repository}' ] || exit 0
+[ "$(uci -q get fwupdate.main.api_url)" = '${url}' ] || exit 0
+[ -z "$(uci -q get fwupdate.main.device_match)" ] || exit 0
+uci set fwupdate.main.device_match='${PROFILE.device_match}' || exit 1
+uci commit fwupdate || exit 1
+exit 0
+`;
 }
 export const REQUIRED = PROFILE.required_packages;
 function check(ok, message) { if (!ok) throw new Error(message); }
@@ -78,6 +95,7 @@ function bool(value, fallback = false) {
 export function makePlan(inputs = {}, profile = PROFILE) {
   check(profile.id === 'g7615av5-lite' && profile.device === DEVICE && profile.compatible === 'zte,g7615av5', 'Wrong AV5 profile.');
   check(Number.isSafeInteger(profile.config_revision) && profile.config_revision > 0, 'Invalid config revision.');
+  check(profile.device_match === 'g7615av5-lite-next', 'Wrong AV5 updater model keyword.');
   const packages = [...new Set(profile.packages)].sort();
   check(packages.includes('luci-app-fwupdate') && packages.includes('luci-app-zmesh') &&
     packages.every(p => /^[A-Za-z0-9][A-Za-z0-9+_.-]{0,99}$/.test(p)), 'Invalid AV5 package selection.');
@@ -99,12 +117,12 @@ export function makePlan(inputs = {}, profile = PROFILE) {
     device: profile.device, packages, config_revision: profile.config_revision,
     required: profile.required_packages, forbidden: profile.forbidden_packages,
     layout: [profile.kernel_offset, profile.kernel_bytes, profile.ubi_offset, profile.ubi_bytes],
-    channel_path: profile.channel_path, excluded_packages,
+    channel_path: profile.channel_path, device_match: profile.device_match, excluded_packages,
     mesh_stack: profile.mesh_stack, mesh_backend: profile.mesh_backend, rootfs_mode: profile.rootfs_mode, global_packages,
   })).digest('hex');
   return { device: DEVICE, profile: profile.id, packages, excluded_packages,
     mesh_stack: profile.mesh_stack, mesh_backend: profile.mesh_backend, rootfs_mode: profile.rootfs_mode, global_packages,
-    config_revision: profile.config_revision, config_digest,
+    config_revision: profile.config_revision, device_match: profile.device_match, config_digest,
     initramfs: bool(inputs.initramfs, profile.initramfs), parallel_jobs,
     download_cache: bool(inputs.download_cache, profile.download_cache),
     ccache: bool(inputs.ccache, profile.ccache ?? true), local_patches: false };
@@ -262,8 +280,9 @@ function main(phase) {
     plan.upstream_revision = base;
     plan.revision = revisionForProfile(base, process.env.SOURCE_SHA, plan.config_revision);
     const updater = { repository: process.env.GITHUB_REPOSITORY, api_url: channelUrl(process.env.GITHUB_REPOSITORY),
-      auto_check: true, auto_install: false };
+      device_match: plan.device_match, auto_check: true, auto_install: false };
     fs.writeFileSync(path.join(record, 'fwupdate.config'), updateDefaults(updater.repository));
+    fs.writeFileSync(path.join(record, 'fwupdate-migration.sh'), updateMigration(updater.repository), { mode: 0o755 });
     fs.copyFileSync(new URL('./profile.json', import.meta.url), path.join(record, 'device-profile.json'));
     if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `download_cache=${plan.download_cache}\nccache=${plan.ccache}\n`);
     writeJson(planFile, plan); fs.writeFileSync(path.join(record, 'config.seed'), seedConfig(plan));
@@ -348,6 +367,11 @@ function main(phase) {
     fs.writeFileSync(rootFile, execFileSync('tar', ['-xOf', image, `sysupgrade-${DEVICE}/root`], { maxBuffer: PROFILE.ubi_bytes }));
     const embeddedUpdater = execFileSync('unsquashfs', ['-cat', rootFile, 'etc/config/fwupdate'], { encoding: 'utf8' });
     check(embeddedUpdater === updateDefaults(process.env.GITHUB_REPOSITORY), 'Embedded updater points to a wrong channel.');
+    const embeddedMigration = execFileSync('unsquashfs', ['-cat', rootFile, 'etc/uci-defaults/99-av5-fwupdate-model'], { encoding: 'utf8' });
+    check(embeddedMigration === updateMigration(process.env.GITHUB_REPOSITORY), 'Embedded updater migration differs.');
+    const embeddedProgram = execFileSync('unsquashfs', ['-cat', rootFile, 'usr/sbin/fwupdate'], { encoding: 'utf8', maxBuffer: 2 * 1024 * 1024 });
+    check(embeddedProgram.includes('device_match: s.device_match') && embeddedProgram.includes('function model_matches('),
+      'Embedded updater is missing upstream model matching support.');
     const embeddedRelease = execFileSync('unsquashfs', ['-cat', rootFile, 'etc/openwrt_release'], { encoding: 'utf8' });
     check(embeddedRelease.includes(`DISTRIB_REVISION='${plan.revision}'`), 'Installed version would differ from OTA revision.');
     const listing = execFileSync('unsquashfs', ['-ll', rootFile], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
@@ -376,6 +400,7 @@ function main(phase) {
     selected_packages_verified: plan.packages, local_patches_applied: false, device_boot_tested: false,
     offline_integrity: integrity, package_consistency: consistency, initramfs_integrity: initramfsChecks,
     embedded_update_channel_verified: true, embedded_revision_verified: true,
+    embedded_device_match_verified: true, embedded_update_migration_verified: true,
     embedded_feature_files_verified: true, embedded_features: embeddedFeatures,
     compatibility_scope: { offline_structure_and_consistency: 'passed', router_sysupgrade_test: 'not_run',
       device_boot: 'not_tested', network_ports: 'not_tested', prism_runtime: 'not_tested', npu_hit: 'not_tested' } };

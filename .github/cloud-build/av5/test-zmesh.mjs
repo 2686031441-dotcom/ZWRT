@@ -3,12 +3,12 @@ import assert from 'node:assert/strict';
 import { PROFILE, REQUIRED, REQUIRED_FEATURE_FILES, makePlan, seedConfig,
   verifyConfig, verifyManifest, verifyFeatureFiles } from './build-config.mjs';
 
-const plan = () => ({ ...makePlan(), revision: 'r38944+2-c0cdf5d6f4' });
+const plan = () => ({ ...makePlan(), revision: 'r38944+3-c0cdf5d6f4' });
 const config = p => seedConfig(p) + REQUIRED.map(n => `CONFIG_PACKAGE_${n}=y`).join('\n') + '\n';
 const manifest = () => REQUIRED.map(n => `${n} - 1`).join('\n') + '\n';
 
 test('ZMesh migration keeps the agent, controller, UI and updater while removing obsolete requirements', () => {
-  assert.equal(PROFILE.config_revision, 2);
+  assert.equal(PROFILE.config_revision, 3);
   for (const name of ['zmesh-agent', 'zmeshd', 'zmeshd-ir', 'zmesh-ctl', 'luci-app-zmesh',
     'fwupdate', 'luci-app-fwupdate', 'zte-pon-tools', 'luci-app-zte-pon', 'kmod-zte-zx279201',
     'ppp', 'ppp-mod-pppoe', 'luci-proto-ppp'])

@@ -8,7 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { metadata, withFooter, deviceTree, fit, squashfs, tar } from './av5-fixtures.mjs';
 import { inspectSysupgrade, verifyFit, verifyDeviceTree, verifyBareKernel } from './image-integrity.mjs';
-import { PROFILE, DEVICE, REQUIRED, REQUIRED_FEATURE_FILES, seedConfig, updateDefaults } from './build-config.mjs';
+import { PROFILE, DEVICE, REQUIRED, REQUIRED_FEATURE_FILES, seedConfig, updateDefaults, updateMigration } from './build-config.mjs';
 import { verifyLocal, validateRun, WORKFLOW } from './publish.mjs';
 
 const source = 'abcdef0' + '1'.repeat(33), repo = '2686031441-dotcom/ZWRT';
@@ -62,10 +62,12 @@ test('collection, embedded channel/revision, updater preparation and independent
     fs.writeFileSync(path.join(bin, 'fwtool'), '#!/bin/sh\nset -eu\ncp "$GITHUB_WORKSPACE/fixture.json" "$2"\n', { mode: 0o755 });
     // Filesystem and APK reads are boundary doubles for the compact byte fixture.
     // A separate regression extracts a real SquashFS package database.
-    fs.writeFileSync(path.join(mocks, 'unsquashfs'), '#!/bin/sh\nset -eu\nif [ "$1" = "-ll" ]; then cat "$GITHUB_WORKSPACE/embedded-files"; exit; fi\nif [ "$1" = "-no-progress" ]; then\n[ "$4" = "-d" ]\n[ "$7" = lib/apk ]\n[ "$8" = etc/apk/world ]\nmkdir -p "$5/lib/apk/db" "$5/etc/apk"\nprintf "kernel\\n" > "$5/etc/apk/world"\ncp "$GITHUB_WORKSPACE/fixture-apk-manifest" "$5/lib/apk/db/fixture"\nexit\nfi\ncase "$3" in\netc/config/fwupdate) cat "$GITHUB_WORKSPACE/embedded-updater";;\netc/openwrt_release) cat "$GITHUB_WORKSPACE/embedded-release";;\n*) exit 2;;\nesac\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(mocks, 'unsquashfs'), '#!/bin/sh\nset -eu\nif [ "$1" = "-ll" ]; then cat "$GITHUB_WORKSPACE/embedded-files"; exit; fi\nif [ "$1" = "-no-progress" ]; then\n[ "$4" = "-d" ]\n[ "$7" = lib/apk ]\n[ "$8" = etc/apk/world ]\nmkdir -p "$5/lib/apk/db" "$5/etc/apk"\nprintf "kernel\\n" > "$5/etc/apk/world"\ncp "$GITHUB_WORKSPACE/fixture-apk-manifest" "$5/lib/apk/db/fixture"\nexit\nfi\ncase "$3" in\netc/config/fwupdate) cat "$GITHUB_WORKSPACE/embedded-updater";;\netc/uci-defaults/99-av5-fwupdate-model) cat "$GITHUB_WORKSPACE/embedded-migration";;\nusr/sbin/fwupdate) cat "$GITHUB_WORKSPACE/embedded-program";;\netc/openwrt_release) cat "$GITHUB_WORKSPACE/embedded-release";;\n*) exit 2;;\nesac\n', { mode: 0o755 });
     fs.writeFileSync(path.join(bin, 'apk'), '#!/bin/sh\nset -eu\n[ "$1" = "--root" ]\n[ -f "$2/etc/apk/world" ]\ncat "$2/lib/apk/db/fixture"\n', { mode: 0o755 });
     fs.writeFileSync(path.join(dir, 'embedded-files'), REQUIRED_FEATURE_FILES.map(n => '-rwxr-xr-x root/root 100 2026-12-21 00:00 squashfs-root/' + n).join('\n') + '\n');
     fs.writeFileSync(path.join(dir, 'embedded-updater'), updateDefaults(repo));
+    fs.writeFileSync(path.join(dir, 'embedded-migration'), updateMigration(repo));
+    fs.writeFileSync(path.join(dir, 'embedded-program'), 'device_match: s.device_match\nfunction model_matches(');
     fs.writeFileSync(path.join(dir, 'embedded-release'), "DISTRIB_REVISION='" + p.revision + "'\n");
     const prefix = 'zwrt-zte-zx279133-' + DEVICE, image = prefix + '-squashfs-sysupgrade.bin';
     const images = [[image, makeImage(info), 'sysupgrade', 'squashfs'], [prefix + '-initramfs.itb', fit(), 'kernel', 'initramfs']]
@@ -87,6 +89,12 @@ test('collection, embedded channel/revision, updater preparation and independent
     const checked = verifyLocal(dir, repo, run);
     assert.equal(checked.update.api_url, 'https://raw.githubusercontent.com/' + repo + '/next/.github/cloud-build/av5/channel.json');
     assert.equal(checked.report.embedded_revision_verified, true);
+    assert.equal(checked.plan.device_match, PROFILE.device_match);
+    assert.equal(checked.report.embedded_device_match_verified, true);
+    assert.equal(checked.report.embedded_update_migration_verified, true);
+    for (const directory of ['firmware', 'build-record']) fs.writeFileSync(path.join(dir, directory, 'selection.json'), JSON.stringify({ ...p, device_match: 'sr1010' }));
+    assert.throws(() => verifyLocal(dir, repo, run), /Wrong AV5 profile/);
+    for (const directory of ['firmware', 'build-record']) fs.writeFileSync(path.join(dir, directory, 'selection.json'), JSON.stringify(p));
     assert.equal(checked.report.image_package_manifest.method, 'apk-from-final-image');
     assert.equal(fs.readFileSync(path.join(dir, 'firmware', prefix + '.manifest'), 'utf8'), manifest.trim().split('\n').sort().join('\n') + '\n');
     for (const directory of ['firmware', 'build-record']) fs.writeFileSync(path.join(dir, directory, 'image-verification.json'),
@@ -107,6 +115,15 @@ test('collection, embedded channel/revision, updater preparation and independent
     fs.writeFileSync(path.join(dir, 'embedded-updater'), updateDefaults('other/repo'));
     assert.throws(() => helper('verify-images'), /Embedded updater points/);
     fs.writeFileSync(path.join(dir, 'embedded-updater'), updateDefaults(repo));
+    fs.writeFileSync(path.join(dir, 'embedded-updater'), updateDefaults(repo).replace(/\toption device_match.*\n/, ''));
+    assert.throws(() => helper('verify-images'), /Embedded updater points/);
+    fs.writeFileSync(path.join(dir, 'embedded-updater'), updateDefaults(repo));
+    fs.writeFileSync(path.join(dir, 'embedded-migration'), 'exit 0\n');
+    assert.throws(() => helper('verify-images'), /updater migration differs/);
+    fs.writeFileSync(path.join(dir, 'embedded-migration'), updateMigration(repo));
+    fs.writeFileSync(path.join(dir, 'embedded-program'), 'old updater');
+    assert.throws(() => helper('verify-images'), /missing upstream model matching/);
+    fs.writeFileSync(path.join(dir, 'embedded-program'), 'device_match: s.device_match\nfunction model_matches(');
     fs.writeFileSync(path.join(dir, 'embedded-release'), "DISTRIB_REVISION='r0-abcdef0'\n");
     assert.throws(() => helper('verify-images'), /Installed version/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }

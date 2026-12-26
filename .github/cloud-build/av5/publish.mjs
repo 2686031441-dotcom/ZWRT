@@ -45,7 +45,8 @@ export function verifyLocal(root, repository, run) {
     check(isDeepStrictEqual(load(firmware, name), load(record, name)), 'Artifact/record mismatch: ' + name);
   const expected = makePlan({ initramfs: plan.initramfs, parallel_jobs: plan.parallel_jobs, download_cache: plan.download_cache, ccache: plan.ccache });
   check(plan.device === DEVICE && plan.config_digest === expected.config_digest &&
-    plan.config_revision === PROFILE.config_revision && isDeepStrictEqual(plan.packages, expected.packages) &&
+    plan.config_revision === PROFILE.config_revision && plan.device_match === expected.device_match &&
+    isDeepStrictEqual(plan.packages, expected.packages) &&
     isDeepStrictEqual(plan.excluded_packages, expected.excluded_packages) &&
     plan.mesh_stack === expected.mesh_stack && plan.mesh_backend === expected.mesh_backend && plan.rootfs_mode === expected.rootfs_mode &&
     isDeepStrictEqual(plan.global_packages, expected.global_packages),
@@ -57,10 +58,12 @@ export function verifyLocal(root, repository, run) {
     isDeepStrictEqual(provenance.selection, plan), 'Wrong AV5 build provenance.');
   check(provenance.firmware_update?.repository === repository &&
     provenance.firmware_update.api_url === channelUrl(repository) &&
+    provenance.firmware_update.device_match === expected.device_match &&
     provenance.firmware_update.auto_check === true && provenance.firmware_update.auto_install === false, 'Wrong AV5 update channel.');
   check(report.passed === true && report.source_commit === provenance.source_commit && report.device === DEVICE &&
     report.local_patches_applied === false && report.embedded_update_channel_verified === true &&
-    report.embedded_revision_verified === true && report.embedded_feature_files_verified === true,
+    report.embedded_revision_verified === true && report.embedded_feature_files_verified === true &&
+    report.embedded_device_match_verified === true && report.embedded_update_migration_verified === true,
     'Missing AV5 image verification.');
   verifyConfig(fs.readFileSync(path.join(record, 'full.config'), 'utf8'), plan);
   for (const name of ['source-status.txt', 'tracked-source.diff'])

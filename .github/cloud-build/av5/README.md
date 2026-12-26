@@ -119,6 +119,18 @@ installed release and firmware metadata.
 
 ## Independent updates in one repository
 
+Configuration revision 3 adapts upstream fwupdate commit `2a3e5d8` model matching
+to the existing `g7615av5-lite-next-r...bin` aliases. It explicitly sets
+`device_match: g7615av5-lite-next` and records it in the configuration digest and
+build provenance. The independent `api_url` remains unchanged and works with
+both the legacy updater and the new single-release/array reader.
+
+For upgrades retaining configuration, `99-av5-fwupdate-model` sets only a missing
+or empty keyword, and only on AV5 when both repository and API URL still identify
+this channel. Existing custom keywords, other channels, proxy, mirror and check
+preferences are preserved. Collection checks the actual embedded configuration,
+migration script and upstream updater's model support before allowing publication.
+
 Star continues using the repository's global `/releases/latest` endpoint.
 AV5 releases use unique tags `g7615av5-lite-next-<run-id>-<attempt>` with
 `make_latest: false`. AV5's updater uses this distinct URL:

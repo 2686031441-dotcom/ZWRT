@@ -29,8 +29,10 @@ configure)
     ./scripts/feeds update -a 2>&1 | tee "$record_dir/feeds-update.log"
     ./scripts/feeds install -a 2>&1 | tee "$record_dir/feeds-install.log"
     node "$control_dir/build-config.mjs" verify-feeds
-    mkdir -p files/etc/config
+    mkdir -p files/etc/config files/etc/uci-defaults
     cp "$record_dir/fwupdate.config" files/etc/config/fwupdate
+    install -m 0755 "$record_dir/fwupdate-migration.sh" files/etc/uci-defaults/99-av5-fwupdate-model
+    grep -q 'device_match: s.device_match' package/utils/fwupdate/files/fwupdate.uc
     cp "$record_dir/config.seed" .config
     make defconfig 2>&1 | tee "$record_dir/defconfig.log"
     cp .config "$record_dir/full.config"
