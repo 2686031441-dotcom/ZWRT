@@ -55,9 +55,9 @@ test('Scheduled and explicit push builds use the checked-in profile; manual sele
   }
 });
 test('Official updater gets a monotonic revision, matching source hash and safe repository defaults', () => {
-  assert.equal(updateImageName('r38640-15f21c4a13', '15f21c4a1342346522f4a75b22f34eea509386d6'), 'sr1010-max-next-r38640-15f21c4a13.bin');
-  assert.equal(updateImageName('r0+38640-15f21c4a13', '15f21c4a1342346522f4a75b22f34eea509386d6'), 'sr1010-max-next-r0+38640-15f21c4a13.bin');
-  assert.equal(updateImageName('r38000+640-15f21c4a13', '15f21c4a1342346522f4a75b22f34eea509386d6'), 'sr1010-max-next-r38000+640-15f21c4a13.bin');
+  assert.equal(updateImageName('r38640-15f21c4a13', '15f21c4a1342346522f4a75b22f34eea509386d6'), 'zwrt-zte-zx279133-zte_zxslc-sr1010-max-r38640-15f21c4a13.bin');
+  assert.equal(updateImageName('r0+38640-15f21c4a13', '15f21c4a1342346522f4a75b22f34eea509386d6'), 'zwrt-zte-zx279133-zte_zxslc-sr1010-max-r0+38640-15f21c4a13.bin');
+  assert.equal(updateImageName('r38000+640-15f21c4a13', '15f21c4a1342346522f4a75b22f34eea509386d6'), 'zwrt-zte-zx279133-zte_zxslc-sr1010-max-r38000+640-15f21c4a13.bin');
   for (const revision of ['r0-15f21c4a13', 'r0+0-15f21c4a13', 'r38640-deadbeef', '../image.bin', null])
     assert.throws(() => updateImageName(revision, '15f21c4a1342346522f4a75b22f34eea509386d6'));
   assert.match(updateDefaults('2686031441-dotcom/ZWRT'), /option auto_check '1'/);
@@ -130,4 +130,3 @@ test('SR1010 Max outputs must be unique and match the official profile exactly',
       assert.throws(() => choose(files, patch));
   }
 });
-

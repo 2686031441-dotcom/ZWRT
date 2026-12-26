@@ -199,7 +199,7 @@ test('Run #8 naming regression: collect -> verify -> prepare-release, with no ne
     assert.equal(fs.readFileSync(path.join(out, prefix + '.manifest'), 'utf8'), manifest.split('\n').sort().join('\n')+'\n');
     assert.equal(JSON.parse(fs.readFileSync(path.join(out, 'image-verification.json'))).image_package_manifest.method,'apk-from-final-image');
     helper('prepare-release');
-    assert.deepEqual(fs.readFileSync(path.join(out, 'sr1010-max-next-r0+38693-15f21c4a13.bin')), data);
+    assert.deepEqual(fs.readFileSync(path.join(out, 'zwrt-zte-zx279133-zte_zxslc-sr1010-max-r0+38693-15f21c4a13.bin')), data);
     fs.writeFileSync(path.join(record, 'source-status.txt'), '');
     const run = { id: 123, repository: { full_name: env.GITHUB_REPOSITORY },
       head_repository: { full_name: env.GITHUB_REPOSITORY }, head_branch: 'next', path: WORKFLOW,
@@ -218,4 +218,3 @@ test('Run #8 naming regression: collect -> verify -> prepare-release, with no ne
     assert.match(fs.readFileSync(path.join(record, 'verify-images.log'), 'utf8'), /Build checksum mismatch/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
-

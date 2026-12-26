@@ -44,7 +44,9 @@ export function updateImageName(revision, sourceSha) {
   const match = /^r([0-9]+)(?:\+([0-9]+))?-([0-9a-f]{7,40})$/.exec(revision ?? '');
   check(match && Number.isSafeInteger(Number(match[1]) + Number(match[2] ?? 0)) &&
     Number(match[1]) + Number(match[2] ?? 0) > 0 && /^[0-9a-f]{40}$/.test(sourceSha ?? '') && sourceSha.startsWith(match[3]), 'Invalid or shallow firmware revision for fwupdate.');
-  return `sr1010-max-next-${revision}.bin`;
+  // fwupdate r2 requires the exact model token before the revision;
+  // r1 continues to recognize the same revision suffix.
+  return `zwrt-zte-zx279133-${DEVICE}-${revision}.bin`;
 }
 export function updateDefaults(repository) {
   check(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository ?? ''), 'Invalid firmware update repository.');
@@ -274,4 +276,3 @@ function main(phase) {
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   try { main(process.argv[2]); } catch (error) { console.error(error.message); process.exitCode = 1; }
 }
-

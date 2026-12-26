@@ -71,18 +71,33 @@ export function verifyAssets(release, expected) {
   }
 }
 
+// Only this one-way legacy-name migration may republish a verified rebuild
+// at the same upstream SHA. Other same-source retries remain read-only.
+function updaterNameMigration(previous, candidate, files) {
+  const source = candidate.source_commit;
+  if (!ownTag.test(previous.tag_name) || !previous.body?.startsWith(OWNER_MARKER) ||
+      !sha(source) || !previous.body.includes('`' + source + '`')) return false;
+  const versioned = name => /-(r[0-9]+(?:\+[0-9]+)?-[0-9a-f]+)\.bin$/.test(name);
+  const old = (previous.assets ?? []).filter(a => versioned(a.name));
+  const next = files.filter(f => versioned(f.name));
+  return old.length === 1 && next.length === 1 && source.startsWith(revision(candidate.revision).hash) &&
+    old[0].name === `sr1010-max-next-${candidate.revision}.bin` &&
+    next[0].name === updateImageName(candidate.revision, source);
+}
+
 export async function publishCandidate(api, candidate, files) {
   check(ownTag.test(candidate.tag) && candidate.body.startsWith(OWNER_MARKER) && sha(candidate.target), 'Invalid publication identity');
   check(files.length > 1 && files.every(f => /^[A-Za-z0-9_.+-]+$/.test(f.name) && f.bytes > 0 && /^[0-9a-f]{64}$/.test(f.sha256)), 'Invalid local assets');
   const before = await api.request('GET', '/releases/latest');
   const current = latestRevision(before), next = revision(candidate.revision);
+  let nameMigration = false;
   if (current) {
     check(next.count >= current.count, 'Refusing older firmware');
     if (next.count === current.count) {
       check(next.hash === current.hash, 'Same count has a different source hash');
       if (before.tag_name === candidate.tag) verifyAssets(before, files);
-      // Do not create another public release or disturb a usable Latest.
-      return { published: false, already_current: true, release: before };
+      nameMigration = updaterNameMigration(before, candidate, files);
+      if (!nameMigration) return { published: false, already_current: true, release: before };
     }
   }
   let rel = await api.request('GET', '/releases/tags/' + candidate.tag);
@@ -110,7 +125,7 @@ export async function publishCandidate(api, candidate, files) {
   const visible = await api.request('GET', '/releases/latest');
   check(visible?.id === rel.id && !visible.draft && !visible.prerelease, 'Latest switch not confirmed; old releases retained');
   verifyAssets(visible, files);
-  return { published: true, already_current: false, release: visible };
+  return { published: true, already_current: false, updater_name_migration: nameMigration, release: visible };
 }
 
 export async function cleanupPrevious(api, current) {
@@ -227,12 +242,13 @@ async function main(phase) {
     '- 已核验机型、镜像、设备树、分区、软件包及 ABI；升级前仍需 sysupgrade -T 与配置兼容性检查。\n' +
     '- 后台只自动检查；下载、刷入由用户确认。\n';
   const candidate = { tag: `sr1010-max-next-${run.id}-${run.run_attempt}`, target: provenance.synced_repository_commit,
-    revision: update.revision, title: 'SR1010 MAX next · 最新固件', body };
+    revision: update.revision, source_commit: provenance.source_commit, title: 'SR1010 MAX next · 最新固件', body };
   const files = fs.readdirSync('firmware').map(name => ({ name, file: path.join('firmware', name) }));
   files.push({ name: 'sr1010-max-build-record.tar.gz', file: 'sr1010-max-build-record.tar.gz' });
   for (const f of files) { f.bytes = fs.statSync(f.file).size; f.sha256 = digest(f.file); }
   const result = await publishCandidate(api, candidate, files);
-  write('publication-result.json', { published: result.published, already_current: result.already_current, url: result.release.html_url,
+  write('publication-result.json', { published: result.published, already_current: result.already_current,
+    updater_name_migration: result.updater_name_migration === true, url: result.release.html_url,
     tag: result.release.tag_name, source_run: run.id, source_commit: provenance.source_commit, sha256: update.sha256 });
   if (result.published) {
     try { await cleanupPrevious(api, result.release); } catch (e) { console.warn('New Latest is verified; cleanup deferred: ' + e.message); }
@@ -244,4 +260,3 @@ async function main(phase) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href)
   main(process.argv[2]).catch(e => { console.error(e.message); process.exitCode = 1; });
-

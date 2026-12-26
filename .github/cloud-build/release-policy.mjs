@@ -5,7 +5,8 @@ import { pathToFileURL } from 'node:url';
 
 export const ROLLING_TAG = 'sr1010-max-next';
 function check(ok, text) { if (!ok) throw Error(text); }
-const generatedName = name => /^(?:sr1010-max-next-r[0-9]+(?:\+[0-9]+)?-[0-9a-f]+\.bin|(?:zwrt|immortalwrt)-zte-zx279133-zte_zxslc-sr1010-max(?:-squashfs-sysupgrade\.bin|-initramfs\.itb|\.manifest)|SHA256SUMS|image-verification\.json|build-provenance\.json|selection\.json|update-manifest\.json|sr1010-max-build-record\.tar\.gz)$/.test(name);
+const updaterName = name => /^(?:sr1010-max-next|zwrt-zte-zx279133-zte_zxslc-sr1010-max)-r[0-9]+(?:\+[0-9]+)?-[0-9a-f]+\.bin$/.test(name);
+const generatedName = name => updaterName(name) || /^(?:(?:zwrt|immortalwrt)-zte-zx279133-zte_zxslc-sr1010-max(?:-squashfs-sysupgrade\.bin|-initramfs\.itb|\.manifest)|SHA256SUMS|image-verification\.json|build-provenance\.json|selection\.json|update-manifest\.json|sr1010-max-build-record\.tar\.gz)$/.test(name);
 export function obsoleteAssets(release, expected) {
   check(release.tag_name === ROLLING_TAG && Array.isArray(release.assets), 'Wrong rolling release');
   for (const item of expected) {
@@ -16,7 +17,7 @@ export function obsoleteAssets(release, expected) {
     check(asset.state === 'uploaded' && asset.size === item.bytes &&
       asset.digest === 'sha256:' + item.sha256, 'Uploaded asset digest/size mismatch: ' + item.name);
   }
-  check(expected.some(e => /^sr1010-max-next-r/.test(e.name)), 'No versioned updater asset');
+  check(expected.some(e => updaterName(e.name)), 'No versioned updater asset');
   const names = new Set(expected.map(x => x.name));
   return release.assets.filter(a => !names.has(a.name) && generatedName(a.name)).map(a => {
     check(Number.isSafeInteger(a.id) && a.id > 0, 'Invalid obsolete asset ID');

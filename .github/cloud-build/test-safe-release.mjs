@@ -95,6 +95,53 @@ test('First publication handles an absent Latest and exposes only the complete r
   assert.equal(api.rows[0].draft, false);
 });
 
+function sameSourceMigration(t, mode = '') {
+  const f = fixture(t, mode), source = 'a'.repeat(40);
+  f.candidate.revision = 'r1-aaaaaaa';
+  f.candidate.source_commit = source;
+  f.api.rows[0].body += '\nOfficial source `' + source + '`';
+  f.files[0].name = 'zwrt-zte-zx279133-zte_zxslc-sr1010-max-r1-aaaaaaa.bin';
+  f.previous = copy(f.api.rows[0]);
+  return f;
+}
+
+test('Same-source model-name migration publishes once without editing the old release', async t => {
+  const { api, previous, candidate, files } = sameSourceMigration(t);
+  const result = await publishCandidate(api, candidate, files);
+  assert.equal(result.published, true);
+  assert.equal(result.updater_name_migration, true);
+  assert.deepEqual(api.rows.find(r => r.id === 1), previous);
+  const count = api.calls.length;
+  assert.equal((await publishCandidate(api, candidate, files)).already_current, true);
+  assert.ok(api.calls.slice(count).every(([method]) => method === 'GET'));
+});
+
+test('Name migration preserves the old release on interrupted upload and lost publish response', async t => {
+  for (const mode of ['upload', 'uncertain-switch']) await t.test(mode, async t => {
+    const { api, previous, candidate, files } = sameSourceMigration(t, mode);
+    await assert.rejects(publishCandidate(api, candidate, files));
+    assert.deepEqual(api.rows.find(r => r.id === 1), previous);
+    api.mode = '';
+    const result = await publishCandidate(api, candidate, files);
+    assert.equal(api.latest, 2);
+    assert.ok(result.published || result.already_current);
+    assert.deepEqual(api.rows.find(r => r.id === 1), previous);
+  });
+});
+
+test('Same-count republishing requires exact source, owned legacy release and Max filename', async t => {
+  for (const change of ['source', 'ownership', 'name', 'legacy']) await t.test(change, async t => {
+    const { api, candidate, files } = sameSourceMigration(t);
+    if (change === 'source') candidate.source_commit = 'b'.repeat(40);
+    if (change === 'ownership') api.rows[0].body = 'unowned `' + 'a'.repeat(40) + '`';
+    if (change === 'name') files[0].name = 'zwrt-zte-zx279133-zte_zxslc-sr1010-r1-aaaaaaa.bin';
+    if (change === 'legacy') api.rows[0].assets[0].name = 'other-r1-aaaaaaa.bin';
+    const result = await publishCandidate(api, candidate, files);
+    assert.equal(result.already_current, true);
+    assert.ok(api.calls.every(([method]) => method === 'GET'));
+  });
+});
+
 test('Interrupted upload resumes the same draft without touching old attachments', async t => {
   const { api, previous, candidate, files } = fixture(t, 'upload');
   await assert.rejects(publishCandidate(api, candidate, files));

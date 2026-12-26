@@ -17,6 +17,15 @@ test('Wrong release, absent update alias or unsafe deletion identifiers are reje
   assert.throws(()=>obsoleteAssets({tag_name:ROLLING_TAG,assets:[current]},[]));
   assert.throws(()=>obsoleteAssets({tag_name:ROLLING_TAG,assets:[current,{id:-1,name:'sr1010-max-next-r38639-123abcd.bin'}]},expected));
 });
+
+test('Model-qualified updater names retain legacy cleanup boundaries', () => {
+  const qualified = 'zwrt-zte-zx279133-zte_zxslc-sr1010-max-r38640-15f21c4.bin';
+  const e = [{ ...expected[0], name: qualified }];
+  const release = { tag_name: ROLLING_TAG, assets: [current, { ...current, id: 14, name: qualified },
+    { id: 15, name: 'zwrt-zte-zx279133-zte_zxslc-sr1010-r38639-123abcd.bin' }] };
+  assert.deepEqual(obsoleteAssets(release, e), [10]);
+  assert.throws(() => obsoleteAssets(release, [{ ...e[0], name: qualified.replace('-max-', '-') }]));
+});
 test('Only obsolete SR1010 unique-run releases are migrated; fixed and unrelated releases stay', () => {
   assert.deepEqual(obsoleteTags([[{tag_name:ROLLING_TAG},{tag_name:'sr1010-max-next-123-1',draft:false}],
     [{tag_name:'sr1010-max-next-124-1',draft:true},{tag_name:'other-project-123-1'},{tag_name:'sr1010-max-next-abc'}]]),
