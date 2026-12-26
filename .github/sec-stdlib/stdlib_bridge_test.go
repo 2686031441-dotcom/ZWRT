@@ -85,6 +85,15 @@ func TestStdlibProviderContract(t *testing.T) {
 	}
 	wg.Wait()
 	if bad.Load() || calls.Load() != 5 { t.Fatalf("concurrent initialization failed; calls=%d", calls.Load()) }
+	// The standard random-nonce wrapper copies a newly created internal GCM.
+	// Exercise it with the provider registered and generic AES selected.
+	random, err := cipher.NewGCMWithRandomNonce(b)
+	if err != nil { t.Fatal(err) }
+	ciphertext := random.Seal(nil, nil, p, nil)
+	opened, err := random.Open(nil, nil, ciphertext, nil)
+	if err != nil || !bytes.Equal(opened, p) || calls.Load() != 6 {
+		t.Fatalf("copied standard nonce wrapper failed; calls=%d", calls.Load())
+	}
 }
 
 func mustAEAD(a cipher.AEAD, err error) cipher.AEAD { if err != nil { panic(err) }; return a }

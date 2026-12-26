@@ -6,7 +6,9 @@ import (
 	"crypto/internal/fips140"
 	"crypto/internal/fips140/aes"
 	"encoding/binary"
+	"sync"
 	"sync/atomic"
+	"unsafe"
 )
 
 type ZXSECAEAD interface {
@@ -27,6 +29,7 @@ func RegisterZXSECProvider(f func([]byte, ZXSECAEAD) (ZXSECAEAD, error)) {
 }
 
 type zxSecState struct {
+	once sync.Once
 	aead ZXSECAEAD
 }
 
@@ -34,11 +37,22 @@ func (g *GCM) zxSecForPayload(n int) *zxSecState {
 	if n < 512 || g.zxsecBypass || zxProviderSlot.Load() == nil || fips140.Enabled || g.nonceSize != 12 || g.tagSize != 16 {
 		return nil
 	}
-	g.zxsecOnce.Do(func() { g.zxsec = newZXSecState(g) })
-	return g.zxsec
+	// Standard TLS nonce wrappers copy an unused GCM by value. Its initial
+	// pointer is nil; no lock or once state is embedded in that copied object.
+	p := atomic.LoadPointer(&g.zxsec)
+	if p == nil {
+		fresh := new(zxSecState)
+		if atomic.CompareAndSwapPointer(&g.zxsec, nil, unsafe.Pointer(fresh)) {
+			p = unsafe.Pointer(fresh)
+		} else { p = atomic.LoadPointer(&g.zxsec) }
+	}
+	s := (*zxSecState)(p)
+	s.once.Do(func() { s.aead = newZXSecAEAD(g) })
+	if s.aead == nil { return nil }
+	return s
 }
 
-func newZXSecState(g *GCM) *zxSecState {
+func newZXSecAEAD(g *GCM) ZXSECAEAD {
 	p := zxProviderSlot.Load()
 	if p == nil || fips140.Enabled || g.zxsecBypass || g.nonceSize != 12 || g.tagSize != 16 {
 		return nil
@@ -55,7 +69,7 @@ func newZXSecState(g *GCM) *zxSecState {
 		gcmPlatformData: g.gcmPlatformData, zxsecBypass: true}
 	a, err := p.new(key, sw)
 	if err != nil || a == nil { return nil }
-	return &zxSecState{aead: a}
+	return a
 }
 
 func (s *zxSecState) crypt(out, nonce, src, aad []byte, decrypt bool) (handled, valid bool) {

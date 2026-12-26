@@ -30,8 +30,8 @@ def change_std(path, edits):
     changes.append({'path': path, 'before': hashlib.sha256(original).hexdigest(), 'after': hashlib.sha256(dst.read_bytes()).hexdigest()})
 
 change_std('crypto/internal/fips140/aes/gcm/gcm.go', [
-    ('\t"errors"\n', '\t"errors"\n\t"sync"\n'),
-    ('\tgcmPlatformData\n', '\tgcmPlatformData\n\tzxsec *zxSecState\n\tzxsecOnce sync.Once\n\tzxsecBypass bool\n'),
+    ('\t"errors"\n', '\t"errors"\n\t"unsafe"\n'),
+    ('\tgcmPlatformData\n', '\tgcmPlatformData\n\tzxsec unsafe.Pointer // atomically published *zxSecState, nil before first eligible operation\n\tzxsecBypass bool\n'),
 ])
 change_std('crypto/internal/fips140/aes/gcm/gcm_asm.go', [
     ('\t\tsealGeneric(out, g, nonce, plaintext, data)', '\t\tif s := g.zxSecForPayload(len(plaintext)); s != nil {\n\t\t\tif handled, _ := s.crypt(out, nonce, plaintext, data, false); handled { return }\n\t\t}\n\t\tsealGeneric(out, g, nonce, plaintext, data)'),
