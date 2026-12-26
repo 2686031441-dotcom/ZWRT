@@ -68,8 +68,6 @@ toolchain)
     ;;
 kernel)
     cd "$source_dir"
-    run_make kernel-prepare target/linux/prepare
-    check_abi
     run_make kernel target/linux/compile
     check_abi
     cp "$(kernel_dir)/Module.symvers" "$record_dir/Module.symvers"
