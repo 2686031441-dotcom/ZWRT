@@ -8,7 +8,7 @@ def edit(file, old, new):
     p.write_text(s.replace(old,new))
 edit("sys_conn_buffers.go","size, err := inspectReadBuffer(c)", """if rxLab { defer rxInspect(c) }
     size, err := inspectReadBuffer(c)""")
-edit("connection.go","type Conn struct {","type Conn struct {\n rxControl rxWindow\n rxStaged int\n rxPlan *handshake.RXPlan")
+edit("connection.go","type Conn struct {","type Conn struct {\n rxControl rxWindow\n rxStaged int\n rxDone bool\n rxPlan *handshake.RXPlan")
 edit("connection.go","if c.receivedPackets.Len() >= protocol.MaxConnUnprocessedPackets {","""depth:=c.receivedPackets.Len()
     limit:=protocol.MaxConnUnprocessedPackets
     if rxLab && c.perspective==protocol.PerspectiveClient {
@@ -39,7 +39,7 @@ edit("connection.go","var datagramPayloadChecksum qlog.DatagramPayloadChecksum\n
         if c.qlogger != nil && wire.IsLongHeaderPacket(p.data[0]) {""")
 edit("connection.go","func (c *Conn) run() (err error) {","""func (c *Conn) run() (err error) {
     if rxLab {defer func(){if c.rxPlan!=nil{c.rxPlan.Close()}}()}
-    if rxPin && c.perspective==protocol.PerspectiveClient {defer rxLock()()}""")
+    if rxPin && c.perspective==protocol.PerspectiveClient {defer rxLock(1,&rxPinOK)()}""")
 edit("sys_conn_oob.go","c.messages = c.messages[:n]","""if rxLab {rxBatches.Add(1);rxPackets.Add(uint64(n))}
     c.messages = c.messages[:n]""")
 # Drain in short ordered groups only after handshake, retaining original ACK budget.
@@ -174,20 +174,21 @@ func rxInspect(c syscall.RawConn){
  }
  rxMaximum(&rxBuf,uint64(size))
 }
-func rxLock() func(){
+func rxLock(cpu int,counter *atomic.Uint64) func(){
  runtime.LockOSThread()
  var old,one unix.CPUSet
- one.Set(1)
- if unix.SchedGetaffinity(0,&old)!=nil || !old.IsSet(1) || unix.SchedSetaffinity(0,&one)!=nil {
+ one.Set(cpu)
+ if unix.SchedGetaffinity(0,&old)!=nil || !old.IsSet(cpu) || unix.SchedSetaffinity(0,&one)!=nil {
     runtime.UnlockOSThread()
     return func(){}
  }
- rxPinOK.Add(1)
+ counter.Add(1)
  return func(){if unix.SchedSetaffinity(0,&old)==nil {runtime.UnlockOSThread()}}
 }
 func init(){
  if !rxLab{return}
  go func(){for range time.Tick(500*time.Millisecond){
+ fmt.Fprintf(os.Stderr,"RXPUT %d %d %d %d %d\\n",rxPutOps.Load(),rxPutCount.Load(),rxPutFull.Load(),rxLate.Load(),rxReaderOK.Load())
  rxLogBatch()
  if rxDrain {fmt.Fprintf(os.Stderr,"RXDRAIN %d %d\\n",rxTurns.Load(),rxDequeued.Load())}
  if rxAdaptive {fmt.Fprintf(os.Stderr,"RXADAPT %d %d %d\\n",rxGrow.Load(),rxShrink.Load(),rxHigh.Load())}
@@ -597,3 +598,100 @@ func TestRXSlotLifetime(t *testing.T){
  }
 }
 ''')
+
+edit("connection.go","// drain queued packets that will never be processed\n\t\tc.receivedPacketMx.Lock()", """// drain queued packets that will never be processed
+        c.receivedPacketMx.Lock()
+        c.rxDone=true""")
+edit("transport.go","func (t *Transport) listen(conn rawConn) {", """func (t *Transport) listen(conn rawConn) {
+ var in rxIncoming
+ oob,_:=conn.(*oobConn)
+ if rxReadPin && oob!=nil {defer rxLock(0,&rxReaderOK)()}
+ if rxPut {defer in.flush()}""")
+edit("transport.go","p, err := conn.ReadPacket()", """p, err := conn.ReadPacket()
+ if rxPut && err!=nil {in.flush()}
+ if err==nil && rxPut && oob!=nil {
+    if t.rxStage(&in,p) {
+        // Never wait for another recvmsg to fill a partial group.
+        if int(oob.readPos)>=len(oob.messages) {in.flush()}
+        continue
+    }
+    in.flush()
+ }""")
+(q/"rx_in_linux.go").write_text(r'''package quic
+import (
+ "os"
+ "sync/atomic"
+ "github.com/sagernet/quic-go/internal/protocol"
+ "github.com/sagernet/quic-go/internal/wire"
+)
+var rxPut=rxLab && !rxAdaptive && os.Getenv("ZX_RX_PUT")=="1"
+var rxReadPin=rxLab && os.Getenv("ZX_RX_READPIN")=="1"
+var rxReaderOK,rxPutOps,rxPutCount,rxPutFull,rxLate atomic.Uint64
+type rxIncoming struct{
+ dst *Conn
+ n int
+ buf [12]receivedPacket
+}
+func(t *Transport) rxStage(in *rxIncoming,p receivedPacket)bool{
+ if len(p.data)==0 || p.buffer==nil || wire.IsLongHeaderPacket(p.data[0]) || !wire.IsPotentialQUICPacket(p.data[0]) {return false}
+ id,err:=wire.ParseConnectionID(p.data,t.connIDLen)
+ if err!=nil{return false}
+ h,ok:=(*packetHandlerMap)(t).Get(id)
+ if !ok{return false}
+ c,ok:=h.(*Conn)
+ if !ok || c.perspective!=protocol.PerspectiveClient || c.qlogger!=nil{return false}
+ in.push(c,p)
+ return true
+}
+func(in *rxIncoming) push(c *Conn,p receivedPacket){
+ if in.dst!=c {in.flush();in.dst=c}
+ in.buf[in.n]=p;in.n++
+ if in.n==len(in.buf){in.flush()}
+}
+func(in *rxIncoming) flush(){
+ if in.n==0{return}
+ c,n:=in.dst,in.n
+ c.receivedPacketMx.Lock()
+ depth:=c.receivedPackets.Len()
+ room:=max(0,rxLimit-depth-c.rxStaged)
+ k:=min(n,room)
+ closed:=c.rxDone
+ if closed{k=0}
+ for i:=0;i<k;i++{c.receivedPackets.PushBack(in.buf[i])}
+ high:=depth+c.rxStaged+k
+ c.receivedPacketMx.Unlock()
+ if k!=0 {
+    rxMaximum(&rxPeak,uint64(high))
+    if depth==0||!rxWake{select{case c.notifyReceivedPacket<-struct{}{}:default:}}
+ }
+ if n!=k{
+    if closed{rxLate.Add(uint64(n-k))}else{rxDrops.Add(uint64(n-k));rxPutFull.Add(uint64(n-k))}
+    for i:=k;i<n;i++{b:=in.buf[i].buffer;b.Decrement();b.MaybeRelease()}
+ }
+ rxPutOps.Add(1);rxPutCount.Add(uint64(n))
+ clear(in.buf[:n]);in.dst=nil;in.n=0
+}
+''')
+(q/"rx_in_linux_test.go").write_text(r'''package quic
+import "testing"
+func TestRXPut(t *testing.T){
+ var a,b Conn
+ a.receivedPackets.Init(8);b.receivedPackets.Init(8)
+ a.notifyReceivedPacket=make(chan struct{},1);b.notifyReceivedPacket=make(chan struct{},1)
+ mk:=func(v byte)receivedPacket{z:=getPacketBuffer();z.Data=z.Data[:1];z.Data[0]=v;return receivedPacket{buffer:z,data:z.Data}}
+ var in rxIncoming
+ before:=rxDrops.Load()
+ a.rxStaged=rxLimit-2
+ for i:=0;i<3;i++{in.push(&a,mk(byte(i)))}
+ in.push(&b,mk(4))
+ if a.receivedPackets.Len()!=2||len(a.notifyReceivedPacket)!=1||rxDrops.Load()!=before+1{t.Fatal("bounds/wakeup")}
+ for i:=0;i<2;i++{p:=a.receivedPackets.PopFront();if p.data[0]!=byte(i){t.Fatal("order")};p.buffer.Release()}
+ for i:=5;i<17;i++{in.push(&b,mk(byte(i)))}
+ in.flush();in.flush()
+ if b.receivedPackets.Len()!=13||len(b.notifyReceivedPacket)!=1{t.Fatal("boundary or tail lost")}
+ for i:=4;i<17;i++{p:=b.receivedPackets.PopFront();if p.data[0]!=byte(i){t.Fatal("cross connection")};p.buffer.Release()}
+ b.rxDone=true;in.push(&b,mk(17));in.flush()
+ if !b.receivedPackets.Empty()||in.dst!=nil{t.Fatal("late packet")}
+}
+''')
+subprocess.run(["gofmt","-w",*[str(q/p) for p in ["rx_in_linux.go","rx_in_linux_test.go","transport.go","connection.go"]]],check=True)
