@@ -322,6 +322,7 @@ import (
 var rxMode=os.Getenv("ZX_RX_SEC")
 var rxWidth=func()int{if os.Getenv("ZX_RX_WIDTH")=="12"{return 12};return 8}()
 func rxLogBatch(){
+ fmt.Fprintf(os.Stderr,"RXHEADER %d\n",handshake.RXMemoHits.Load())
  if rxPut {fmt.Fprintln(os.Stderr,"RXPUTMODE 1")}
  if rxMode=="batch"||rxMode=="parallel"{
  fmt.Fprintf(os.Stderr,"RXSLOT %d %d %d\n",sec.RXLeased.Load(),sec.RXReturned.Load(),sec.RXFailed.Load())
@@ -343,6 +344,7 @@ func(c *Conn) preOpen(buf []receivedPacket)bool{
    l,pn,pnl,kp,e:=u.unpackShortHeader(o,h)
    if e!=nil && e!=wire.ErrInvalidReservedBits{continue}
    p.Stage(i,l,o.DecodePacketNumber(pn,pnl),kp,data)
+   if e==nil && handshake.RXMemo {p.Remember(i,u.shortHdrConnIDLen,data)}
  }
  p.Submit(len(buf),rxMode=="parallel")
  return true
@@ -361,12 +363,16 @@ import (
  sec "zte/zx279133sec"
 )
 
+var RXMemoHits atomic.Uint64
+var RXMemo = os.Getenv("ZX_RX_TEST")=="1" && os.Getenv("ZX_RX_HEADER")=="1"
 var RXPrepared,RXUsed,RXRejected,RXErrors,RXParallel atomic.Uint64
 var nativeCheck=runtime.GOARCH=="amd64" && os.Getenv("ZX_RX_NATIVE")=="1"
 type RXPlan struct{
  a *updatableAEAD
  key *xorNonceAEAD
  index int
+ protected [12][48]byte
+ headerLen [12]int
  items [12]sec.RXItem
  pn [12]protocol.PacketNumber
  left,right sec.RXBatch
@@ -379,6 +385,28 @@ func(p *RXPlan) Start(o ShortHeaderOpener)bool{
  x,ok:=a.rcvAEAD.(*xorNonceAEAD)
  if !ok || x.aead.NonceSize()!=12 || x.aead.Overhead()!=16{return false}
  p.key=x;p.a=a;p.index=-1;return true
+}
+// Reuse only the previous result of header unmasking, never the packet
+// number estimate or receive state. The ordinary AEAD path still checks the
+// full ciphertext, AAD, active key, and the newly decoded packet number.
+func(p *RXPlan) Remember(i,cid int,data []byte){
+ if !RXMemo || len(data)<48 || cid<0 || cid>20 || p.items[i].L==0 {return}
+ copy(p.protected[i][:],data[:48])
+ p.headerLen[i]=cid+1
+}
+func RXRestoreHeader(o ShortHeaderOpener,cid int,data []byte)bool{
+ if !RXMemo || len(data)<48 || cid<0 || cid>20{return false}
+ a,ok:=o.(*updatableAEAD)
+ if !ok || a==nil{return false}
+ p:=a.rxPlan
+ if p==nil || p.a!=a || p.index<0 || p.index>=len(p.items) || p.key!=a.rcvAEAD{return false}
+ i:=p.index
+ r:=&p.items[i]
+ if !r.Ready || r.A<cid+2 || r.A>cid+5 || len(data)!=r.A+r.L || p.headerLen[i]!=cid+1 || !bytes.Equal(data[:48],p.protected[i][:]) {return false}
+ p.headerLen[i]=0
+ copy(data[:r.A],r.Header[:r.A])
+ RXMemoHits.Add(1)
+ return true
 }
 func(p *RXPlan) Header(i int)[]byte{return p.items[i].Header[:]}
 func(p *RXPlan) Stage(i int, l int, pn protocol.PacketNumber,kp protocol.KeyPhaseBit,data []byte){
@@ -420,6 +448,7 @@ func(p *RXPlan) Reset(){
  for i:=range p.items{
    r:=&p.items[i]
    r.ReleaseRX()
+   if RXMemo {p.headerLen[i]=0;clear(p.protected[i][:])}
    if r.L>16 {clear(r.Body[:r.L])}
    clear(r.Header[:]);clear(r.Nonce[:]);r.Ready=false;r.L=0;r.A=0
  }
@@ -447,6 +476,7 @@ import (
  "github.com/sagernet/quic-go/internal/protocol"
 )
 func TestRXOpenOrder(t *testing.T){
+ origMemo:=RXMemo;RXMemo=true;defer func(){RXMemo=origMemo}()
  old:=nativeCheck;nativeCheck=true;defer func(){nativeCheck=old}()
  b,_:=aes.NewCipher(make([]byte,16));g,_:=cipher.NewGCM(b)
  x:=&xorNonceAEAD{aead:g};x.nonceMask[3]=57;x.nonceMask[11]=189
@@ -467,6 +497,21 @@ func TestRXOpenOrder(t *testing.T){
    }
    p.Submit(12,parallel)
    if p.items[1].Ready{t.Fatal("invalid tag")}
+   raw:=append([]byte{0x41,0x31},src[0]...)
+   p.Remember(0,0,raw);p.Select(0)
+   raw[14]^=1
+   if RXRestoreHeader(a,0,raw){t.Fatal("changed sample")}
+   raw[14]^=1
+   if RXRestoreHeader(a,1,raw)||RXRestoreHeader(a,0,raw[:47]){t.Fatal("invalid shape")}
+   a.rcvAEAD=&xorNonceAEAD{aead:g}
+   if RXRestoreHeader(a,0,raw){t.Fatal("wrong key")}
+   a.rcvAEAD=x
+   if !RXRestoreHeader(a,0,raw)||!bytes.Equal(raw[:2],ad)||!bytes.Equal(raw[2:],src[0]){t.Fatal("header restore")}
+   raw[0]=0x41;raw[1]=0x31
+   if RXRestoreHeader(a,0,raw){t.Fatal("expired saved header")}
+   p.Remember(1,0,raw);p.Select(1)
+   if RXRestoreHeader(a,0,raw){t.Fatal("failed packet")}
+
    before:=RXUsed.Load()
    for i,v:=range numbers{
      p.Select(i);header:=ad
@@ -720,3 +765,15 @@ func (c *Conn) rxLogShortDrops(batch []receivedPacket) {
 subprocess.run(["gofmt","-w",str(q/"connection.go")],check=True)
 
 assert "t.dispatchIncoming(p" in (q/"transport.go").read_text()
+
+edit("packet_unpacker.go","l, pn, pnLen, kp, parseErr := u.unpackShortHeader(opener, data)", """l, pn, pnLen, kp, parseErr := u.rxParseOnce(opener, data)""")
+with (q/"packet_unpacker.go").open('a') as f:
+ f.write("""
+func (u *packetUnpacker) rxParseOnce(o handshake.ShortHeaderOpener, data []byte) (int, protocol.PacketNumber, protocol.PacketNumberLen, protocol.KeyPhaseBit, error) {
+ if handshake.RXRestoreHeader(o,u.shortHdrConnIDLen,data) {
+    return wire.ParseShortHeader(data,u.shortHdrConnIDLen)
+ }
+ return u.unpackShortHeader(o,data)
+}
+""")
+subprocess.run(["gofmt","-w",str(q/"packet_unpacker.go")],check=True)
