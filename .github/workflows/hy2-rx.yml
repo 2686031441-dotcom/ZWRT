@@ -1,0 +1,92 @@
+name: HY2 receive queue isolated candidate
+
+on:
+  push:
+    branches: [lab/hy2-rx-20261227]
+    paths: ['.github/hy2-rx/**', '.github/workflows/hy2-rx.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hy2-rx-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      GOTOOLCHAIN: local
+      GOMAXPROCS: '2'
+      TAGS: with_quic,with_utls,with_clash_api,with_zxsec_slim,badlinkname,tfogo_checklinkname0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            .github/sec-transport-opt
+            .github/hy2-rx
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.26.11'
+          cache: false
+      - name: Restore pinned core and unmodified protocol peer
+        run: |
+          mkdir -p record artifacts native
+          git init core
+          git -C core remote add origin https://github.com/v62p7w24s9-pixel/sing-box-zte.git
+          git -C core fetch --depth=1 origin 7dc83ce5f2b4884a039b2561b5251a5762643831
+          git -C core checkout --detach FETCH_HEAD
+          test "$(git -C core rev-parse HEAD)" = 7dc83ce5f2b4884a039b2561b5251a5762643831
+          go version | tee record/go-version.txt
+          echo "SHARED_LDFLAGS=$(tr '\n' ' ' < core/release/LDFLAGS)" >> "$GITHUB_ENV"
+          cd core
+          CGO_ENABLED=0 go build -p 2 -trimpath -tags "$TAGS" -ldflags "-s -w $(tr '\n' ' ' < release/LDFLAGS)" -o ../native/sing-box-stock ./cmd/sing-box
+      - name: Reconstruct installed HY2 and workspace baseline
+        run: |
+          cd core
+          go mod download github.com/sagernet/quic-go
+          quic_src=$(go list -m -f '{{.Dir}}' github.com/sagernet/quic-go)
+          cp -a "$quic_src" "$GITHUB_WORKSPACE/quic-local"
+          chmod -R u+w "$GITHUB_WORKSPACE/quic-local"
+          cd "$GITHUB_WORKSPACE"
+          python3 .github/sec-transport-opt/prepare.py core quic-local record
+          python3 .github/sec-transport-opt/apply-workspace.py core record
+          cd core
+          git diff > ../record/baseline-core.patch
+      - name: Apply HY2 bulk receive experiment and build
+        run: |
+          python3 .github/hy2-rx/prepare.py
+          cd core
+          CGO_ENABLED=0 go build -p 2 -trimpath -tags "$TAGS" -ldflags "-s -w ${SHARED_LDFLAGS}" -o ../native/sing-box-candidate ./cmd/sing-box
+          USE_UPX=0 EMIT_GZ=0 SINGBOX_VERSION=1.14.8-zxsec.2-secbuf.1-rx.1 bash scripts/build-zte-singbox.sh "$GITHUB_WORKSPACE/artifacts/sing-box-candidate-arm64"
+          cd ..
+          ZX_RX_TEST=1 ZX_RX_LIMIT=1024 ZX_RX_WAKE=1 ZX_RX_LARGE=1 python3 .github/sec-transport-opt/interop.py native/sing-box-stock native/sing-box-candidate record/hy2-interop
+          cd core
+          CGO_ENABLED=1 go test -race -p 2 -count=1 -run 'TestRXBounds|TestReceiveStream|TestZXSEC' -tags "$TAGS" -ldflags "$SHARED_LDFLAGS" github.com/sagernet/quic-go 2>&1 | tee ../record/tests.txt
+      - name: Record verified artifacts
+        run: |
+          sha256sum artifacts/*-arm64 > artifacts/SHA256SUMS
+          printf '%s\n' "$GITHUB_RUN_ID" > record/run-id.txt
+          gzip -6 -n -k artifacts/sing-box-candidate-arm64
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: hy2-rx-candidates-${{ github.run_id }}
+          path: artifacts/
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: hy2-rx-evidence-${{ github.run_id }}
+          path: record/
+          if-no-files-found: error
+          retention-days: 7
+
