@@ -322,6 +322,7 @@ import (
 var rxMode=os.Getenv("ZX_RX_SEC")
 var rxWidth=func()int{if os.Getenv("ZX_RX_WIDTH")=="12"{return 12};return 8}()
 func rxLogBatch(){
+ if rxPut {fmt.Fprintln(os.Stderr,"RXPUTMODE 1")}
  if rxMode=="batch"||rxMode=="parallel"{
  fmt.Fprintf(os.Stderr,"RXSLOT %d %d %d\n",sec.RXLeased.Load(),sec.RXReturned.Load(),sec.RXFailed.Load())
  fmt.Fprintf(os.Stderr,"RXSEC %d %d %d %d %d\n",handshake.RXPrepared.Load(),handshake.RXUsed.Load(),handshake.RXRejected.Load(),handshake.RXErrors.Load(),handshake.RXParallel.Load())
@@ -608,40 +609,41 @@ edit("transport.go","func (t *Transport) listen(conn rawConn) {", """func (t *Tr
  if rxReadPin && oob!=nil {defer rxLock(0,&rxReaderOK)()}
  if rxPut {defer in.flush()}""")
 edit("transport.go","p, err := conn.ReadPacket()", """p, err := conn.ReadPacket()
- if rxPut && err!=nil {in.flush()}
- if err==nil && rxPut && oob!=nil {
-    if t.rxStage(&in,p) {
-        // Never wait for another recvmsg to fill a partial group.
-        if int(oob.readPos)>=len(oob.messages) {in.flush()}
-        continue
+ if rxPut && err!=nil {in.flush()}""")
+edit("transport.go","\t\tt.handlePacket(p)\n\t}\n}", """        if rxPut && oob!=nil && !rxAdaptive && len(p.data)>0 && p.buffer!=nil && !wire.IsLongHeaderPacket(p.data[0]) && wire.IsPotentialQUICPacket(p.data[0]){
+            t.dispatchIncoming(p,&in)
+            if int(oob.readPos)>=len(oob.messages){in.flush()}
+        }else{
+            in.flush()
+            t.handlePacket(p)
+        }
+    }
+}""")
+edit("transport.go","func (t *Transport) handlePacket(p receivedPacket) {", """func(t *Transport) handlePacket(p receivedPacket){t.dispatchIncoming(p,nil)}
+func(t *Transport) dispatchIncoming(p receivedPacket,in *rxIncoming){""")
+edit("transport.go","handler.handlePacket(p)", """if in!=nil {
+    if c,isClient:=handler.(*Conn);isClient && c.perspective==protocol.PerspectiveClient {
+      in.push(c,p)
+      return
     }
     in.flush()
- }""")
+ }
+ handler.handlePacket(p)""")
+edit("transport.go","// RFC 9000 section 10.3.1 requires", """if in!=nil{in.flush()}
+ // RFC 9000 section 10.3.1 requires""")
 (q/"rx_in_linux.go").write_text(r'''package quic
 import (
  "os"
  "sync/atomic"
- "github.com/sagernet/quic-go/internal/protocol"
- "github.com/sagernet/quic-go/internal/wire"
+
 )
-var rxPut=rxLab && !rxAdaptive && os.Getenv("ZX_RX_PUT")=="1"
+var rxPut=rxLab && os.Getenv("ZX_RX_PUT")=="1"
 var rxReadPin=rxLab && os.Getenv("ZX_RX_READPIN")=="1"
 var rxReaderOK,rxPutOps,rxPutCount,rxPutFull,rxLate atomic.Uint64
 type rxIncoming struct{
  dst *Conn
  n int
  buf [12]receivedPacket
-}
-func(t *Transport) rxStage(in *rxIncoming,p receivedPacket)bool{
- if len(p.data)==0 || p.buffer==nil || wire.IsLongHeaderPacket(p.data[0]) || !wire.IsPotentialQUICPacket(p.data[0]) {return false}
- id,err:=wire.ParseConnectionID(p.data,t.connIDLen)
- if err!=nil{return false}
- h,ok:=(*packetHandlerMap)(t).Get(id)
- if !ok{return false}
- c,ok:=h.(*Conn)
- if !ok || c.perspective!=protocol.PerspectiveClient {return false}
- in.push(c,p)
- return true
 }
 func(in *rxIncoming) push(c *Conn,p receivedPacket){
  if in.dst!=c {in.flush();in.dst=c}
@@ -707,3 +709,5 @@ func (c *Conn) rxLogShortDrops(batch []receivedPacket) {
 }
 """)
 subprocess.run(["gofmt","-w",str(q/"connection.go")],check=True)
+
+assert "t.dispatchIncoming(p" in (q/"transport.go").read_text()
