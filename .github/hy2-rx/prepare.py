@@ -622,7 +622,7 @@ edit("transport.go","\t\tt.handlePacket(p)\n\t}\n}", """        if rxPut && oob!
 edit("transport.go","func (t *Transport) handlePacket(p receivedPacket) {", """func(t *Transport) handlePacket(p receivedPacket){t.dispatchIncoming(p,nil)}
 func(t *Transport) dispatchIncoming(p receivedPacket,in *rxIncoming){""")
 edit("transport.go","handler.handlePacket(p)", """if in!=nil {
-    if c,isClient:=handler.(*Conn);isClient && c.perspective==protocol.PerspectiveClient {
+    if c:=rxClient(handler);c!=nil {
       in.push(c,p)
       return
     }
@@ -635,8 +635,13 @@ edit("transport.go","// RFC 9000 section 10.3.1 requires", """if in!=nil{in.flus
 import (
  "os"
  "sync/atomic"
-
+ "github.com/sagernet/quic-go/internal/protocol"
 )
+func rxClient(h packetHandler)*Conn {
+ var c *Conn
+ switch v:=h.(type){case *Conn:c=v;case *wrappedConn:if v!=nil&&v.testHooks==nil{c=v.Conn}}
+ if c!=nil && c.perspective==protocol.PerspectiveClient{return c};return nil
+}
 var rxPut=rxLab && os.Getenv("ZX_RX_PUT")=="1"
 var rxReadPin=rxLab && os.Getenv("ZX_RX_READPIN")=="1"
 var rxReaderOK,rxPutOps,rxPutCount,rxPutFull,rxLate atomic.Uint64
@@ -676,7 +681,11 @@ func(in *rxIncoming) flush(){
 }
 ''')
 (q/"rx_in_linux_test.go").write_text(r'''package quic
-import "testing"
+import ("testing";"github.com/sagernet/quic-go/internal/protocol")
+func TestRXPutWrapper(t *testing.T){
+ c:=&Conn{perspective:protocol.PerspectiveClient};s:=&Conn{perspective:protocol.PerspectiveServer}
+ if rxClient(c)!=c || rxClient(&wrappedConn{Conn:c})!=c || rxClient(&wrappedConn{Conn:s})!=nil || rxClient(nil)!=nil || rxClient(&wrappedConn{Conn:c,testHooks:new(connTestHooks)})!=nil{t.Fatal("unexpected handler")}
+}
 func TestRXPut(t *testing.T){
  var a,b Conn
  a.receivedPackets.Init(8);b.receivedPackets.Init(8)
