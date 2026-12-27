@@ -8,7 +8,7 @@ def edit(file, old, new):
     p.write_text(s.replace(old,new))
 edit("sys_conn_buffers.go","size, err := inspectReadBuffer(c)", """if rxLab { defer rxInspect(c) }
     size, err := inspectReadBuffer(c)""")
-edit("connection.go","type Conn struct {","type Conn struct {\n rxControl rxWindow\n rxStaged int")
+edit("connection.go","type Conn struct {","type Conn struct {\n rxControl rxWindow\n rxStaged int\n rxPlan *handshake.RXPlan")
 edit("connection.go","if c.receivedPackets.Len() >= protocol.MaxConnUnprocessedPackets {","""depth:=c.receivedPackets.Len()
     limit:=protocol.MaxConnUnprocessedPackets
     if rxLab && c.perspective==protocol.PerspectiveClient {
@@ -38,6 +38,7 @@ edit("connection.go","var datagramPayloadChecksum qlog.DatagramPayloadChecksum\n
         var datagramPayloadChecksum qlog.DatagramPayloadChecksum
         if c.qlogger != nil && wire.IsLongHeaderPacket(p.data[0]) {""")
 edit("connection.go","func (c *Conn) run() (err error) {","""func (c *Conn) run() (err error) {
+    if rxLab {defer func(){if c.rxPlan!=nil{c.rxPlan.Close()}}()}
     if rxPin && c.perspective==protocol.PerspectiveClient {defer rxLock()()}""")
 edit("sys_conn_oob.go","c.messages = c.messages[:n]","""if rxLab {rxBatches.Add(1);rxPackets.Add(uint64(n))}
     c.messages = c.messages[:n]""")
@@ -48,7 +49,8 @@ end=src.index("func (c *Conn) handleOnePacket",start)
 part=src[start:end]
 body=part[part.index("if rxLab && c.perspective"):part.index("c.receivedPacketMx.Lock()",part.index("processed, err := c.handleOnePacket"))]
 assert body.count("return false, err")==1 and "rxObserve" in body
-body=body.replace("return false, err","""for j:=i+1;j<n;j++ {buf[j].buffer.Decrement();buf[j].buffer.MaybeRelease()}
+body=body.replace("return false, err","""if pre{c.rxPlan.Reset()}
+ for j:=i+1;j<n;j++ {buf[j].buffer.Decrement();buf[j].buffer.MaybeRelease()}
  c.receivedPacketMx.Lock();c.rxStaged=0;c.receivedPacketMx.Unlock()
  return false,err""")
 bulk="""func(c *Conn) rxDrainPackets()(wasProcessed bool, _ error){
@@ -69,10 +71,13 @@ bulk="""func(c *Conn) rxDrainPackets()(wasProcessed bool, _ error){
     }
     c.receivedPacketMx.Unlock()
     rxTurns.Add(1);rxDequeued.Add(uint64(n))
+    pre:=c.preOpen(buf[:n])
     for i:=0;i<n;i++ {
+      if pre{c.rxPlan.Select(i)}
       p:=buf[i]
       """+body+"""
     }
+    if pre{c.rxPlan.Reset()}
     left-=n
     c.receivedPacketMx.Lock()
     c.rxStaged=0
@@ -183,6 +188,7 @@ func rxLock() func(){
 func init(){
  if !rxLab{return}
  go func(){for range time.Tick(500*time.Millisecond){
+ rxLogBatch()
  if rxDrain {fmt.Fprintf(os.Stderr,"RXDRAIN %d %d\\n",rxTurns.Load(),rxDequeued.Load())}
  if rxAdaptive {fmt.Fprintf(os.Stderr,"RXADAPT %d %d %d\\n",rxGrow.Load(),rxShrink.Load(),rxHigh.Load())}
  fmt.Fprintf(os.Stderr,"RXLAB %d %d %d %d %d %d %d %d %d %d %d %d\\n",rxBuf.Load(),rxLimit,rxDrops.Load(),rxPeak.Load(),rxCount.Load(),rxBatches.Load(),rxPackets.Load(),rxN.Load(),rxTime.Load(),rxMax.Load(),rxLong.Load(),rxPinOK.Load())
@@ -290,3 +296,239 @@ func(c *batchCoalescer) laneSubmit(first *Op, self *batchReq) error {
 assert s.count("laneSubmit(")==2 and "lane:lane" in s
 p.write_text(s)
 subprocess.run(["gofmt","-w",str(p)],check=True)
+
+edit("internal/handshake/updatable_aead.go","type updatableAEAD struct {","type updatableAEAD struct {\n rxPlan *RXPlan")
+edit("internal/handshake/updatable_aead.go","dec, err := a.rcvAEAD.Open(dst, a.nonceBuf, src, ad)","dec, err := a.openCurrent(dst,src,ad,pn)")
+(q/"rx_open.go").write_text(r'''package quic
+import (
+ "os"
+ "fmt"
+ "github.com/sagernet/quic-go/internal/handshake"
+ "github.com/sagernet/quic-go/internal/wire"
+)
+var rxMode=os.Getenv("ZX_RX_SEC")
+func rxLogBatch(){
+ if rxMode=="batch"||rxMode=="parallel"{
+ fmt.Fprintf(os.Stderr,"RXSEC %d %d %d %d %d\n",handshake.RXPrepared.Load(),handshake.RXUsed.Load(),handshake.RXRejected.Load(),handshake.RXErrors.Load(),handshake.RXParallel.Load())
+ }
+}
+func(c *Conn) preOpen(buf []receivedPacket)bool{
+ if len(buf)<2 || (rxMode!="batch" && rxMode!="parallel"){return false}
+ u,ok:=c.unpacker.(*packetUnpacker);if !ok{return false}
+ o,err:=u.cs.Get1RTTOpener();if err!=nil{return false}
+ if c.rxPlan==nil {c.rxPlan=new(handshake.RXPlan)}
+ p:=c.rxPlan
+ if !p.Start(o){return false}
+ for i:=range buf{
+   data:=buf[i].data
+   if len(data)<512 || len(data)>2048 || data[0]&0xc0!=0x40{continue}
+   h:=p.Header(i)
+   copy(h,data)
+   l,pn,pnl,kp,e:=u.unpackShortHeader(o,h)
+   if e!=nil && e!=wire.ErrInvalidReservedBits{continue}
+   p.Stage(i,l,o.DecodePacketNumber(pn,pnl),kp,data)
+ }
+ p.Submit(len(buf),rxMode=="parallel")
+ return true
+}
+''')
+(q/"internal/handshake/rx_open.go").write_text(r'''package handshake
+
+import (
+ "bytes"
+ "crypto/cipher"
+ "encoding/binary"
+ "os"
+ "runtime"
+ "sync/atomic"
+ "github.com/sagernet/quic-go/internal/protocol"
+ sec "zte/zx279133sec"
+)
+
+var RXPrepared,RXUsed,RXRejected,RXErrors,RXParallel atomic.Uint64
+var nativeCheck=runtime.GOARCH=="amd64" && os.Getenv("ZX_RX_NATIVE")=="1"
+type RXPlan struct{
+ a *updatableAEAD
+ key *xorNonceAEAD
+ index int
+ items [8]sec.RXItem
+ pn [8]protocol.PacketNumber
+ left,right sec.RXBatch
+ jobs chan int
+ done chan struct{}
+}
+func(p *RXPlan) Start(o ShortHeaderOpener)bool{
+ a,ok:=o.(*updatableAEAD)
+ if !ok || !a.handshakeConfirmed || a.firstRcvdWithCurrentKey==protocol.InvalidPacketNumber || a.invalidPacketLimit<=a.invalidPacketCount+8{return false}
+ x,ok:=a.rcvAEAD.(*xorNonceAEAD)
+ if !ok || x.aead.NonceSize()!=12 || x.aead.Overhead()!=16{return false}
+ p.key=x;p.a=a;p.index=-1;return true
+}
+func(p *RXPlan) Header(i int)[]byte{return p.items[i].Header[:]}
+func(p *RXPlan) Stage(i int, l int, pn protocol.PacketNumber,kp protocol.KeyPhaseBit,data []byte){
+ if l<1 || l>48 || len(data)-l<=16 || len(data)-l>2048 || kp!=p.a.keyPhase.Bit(){return}
+ r:=&p.items[i];r.A=l;r.L=len(data)-l;p.pn[i]=pn
+ copy(r.Body[:r.L],data[l:])
+ r.Nonce=p.key.nonceMask
+ var b [8]byte;binary.BigEndian.PutUint64(b[:],uint64(pn))
+ for j,t:=range b {r.Nonce[4+j]^=t}
+}
+func runRX(w *sec.RXBatch,key cipher.AEAD,items []sec.RXItem){
+ if nativeCheck {
+    for i:=range items{
+      r:=&items[i];if r.L<=16{continue}
+      _,err:=key.Open(r.Plain[:0],r.Nonce[:],r.Body[:r.L],r.Header[:r.A])
+      r.Ready=err==nil
+      if r.Ready{RXPrepared.Add(1)}
+    }
+    return
+ }
+ n,bad:=w.OpenGroup(key,items);RXPrepared.Add(uint64(n));if bad{RXErrors.Add(1)}
+}
+func(p *RXPlan) Submit(n int,parallel bool){
+ if parallel && n>=6 {
+   if p.jobs==nil{
+     p.jobs=make(chan int,1);p.done=make(chan struct{},1)
+     go func(){for k:=range p.jobs{runRX(&p.left,p.key.aead,p.items[:k]);p.done<-struct{}{}};close(p.done)}()
+   }
+   p.jobs<-n/2
+   runRX(&p.right,p.key.aead,p.items[n/2:n])
+   <-p.done;RXParallel.Add(1)
+ }else{runRX(&p.left,p.key.aead,p.items[:n])}
+ p.a.rxPlan=p
+}
+func(p *RXPlan) Select(i int){p.index=i}
+func(p *RXPlan) Reset(){
+ if p.a!=nil && p.a.rxPlan==p{p.a.rxPlan=nil}
+ p.a=nil;p.key=nil;p.index=-1
+ for i:=range p.items{
+   r:=&p.items[i]
+   if r.L>16 {clear(r.Plain[:r.L-16]);clear(r.Body[:r.L])}
+   clear(r.Header[:]);clear(r.Nonce[:]);r.Ready=false;r.L=0;r.A=0
+ }
+}
+func(p *RXPlan) Close(){p.Reset();if p.jobs!=nil{close(p.jobs);<-p.done;p.jobs=nil}}
+func(a *updatableAEAD) openCurrent(dst,src,ad []byte,pn protocol.PacketNumber)([]byte,error){
+ if p:=a.rxPlan;p!=nil && p.a==a && p.index>=0 && p.index<len(p.items){
+   i:=p.index;p.index=-1;r:=&p.items[i]
+   if r.Ready && p.key==a.rcvAEAD && p.pn[i]==pn && bytes.Equal(r.Header[:r.A],ad) && bytes.Equal(r.Body[:r.L],src){
+     r.Ready=false;RXUsed.Add(1)
+     return append(dst,r.Plain[:r.L-16]...),nil
+   }
+   if r.L>0 {RXRejected.Add(1)}
+ }
+ return a.rcvAEAD.Open(dst,a.nonceBuf,src,ad)
+}
+''')
+(q/"internal/handshake/rx_open_test.go").write_text(r'''package handshake
+import (
+ "bytes"
+ "crypto/aes"
+ "crypto/cipher"
+ "encoding/binary"
+ "testing"
+ "github.com/sagernet/quic-go/internal/protocol"
+)
+func TestRXOpenOrder(t *testing.T){
+ old:=nativeCheck;nativeCheck=true;defer func(){nativeCheck=old}()
+ b,_:=aes.NewCipher(make([]byte,16));g,_:=cipher.NewGCM(b)
+ x:=&xorNonceAEAD{aead:g};x.nonceMask[3]=57;x.nonceMask[11]=189
+ a:=&updatableAEAD{rcvAEAD:x,nonceBuf:make([]byte,8),invalidPacketLimit:1024,handshakeConfirmed:true,firstRcvdWithCurrentKey:1}
+ p:=new(RXPlan);defer p.Close()
+ for _,parallel:=range []bool{false,true,true}{
+   if !p.Start(a){t.Fatal("not ready")}
+   var src [8][]byte
+   ad:=[]byte{0x40,0x90}
+   plain:=bytes.Repeat([]byte{0x44},1170)
+   numbers:=[8]int{55,54,57,56,58,59,60,61}
+   for i,v:=range numbers{
+     binary.BigEndian.PutUint64(a.nonceBuf,uint64(v))
+     src[i]=x.Seal(nil,a.nonceBuf,plain,ad)
+     if i==1 {src[i][0]^=1}
+     copy(p.Header(i),ad)
+     p.Stage(i,len(ad),protocol.PacketNumber(v),a.keyPhase.Bit(),append(append([]byte(nil),ad...),src[i]...))
+   }
+   p.Submit(8,parallel)
+   if p.items[1].Ready{t.Fatal("invalid tag")}
+   before:=RXUsed.Load()
+   for i,v:=range numbers{
+     p.Select(i);header:=ad
+     if i==2{v++}
+     if i==3{header=[]byte{9,9}}
+     if i==4{src[i][400]^=1}
+     if i==5{a.rcvAEAD=&xorNonceAEAD{aead:g}}
+     binary.BigEndian.PutUint64(a.nonceBuf,uint64(v))
+     out,err:=a.openCurrent(nil,src[i],header,protocol.PacketNumber(v))
+     a.rcvAEAD=x
+     if i>0&&i<=5 {if err==nil{t.Fatal("accepted mismatch",i)}} else if err!=nil||!bytes.Equal(plain,out){t.Fatal(i,err)}
+   }
+   if RXUsed.Load()-before!=3 {t.Fatal("reuse mismatch")}
+   p.Reset()
+   if a.rxPlan!=nil || p.items[0].Ready {t.Fatal("stale group")}
+ }
+}
+''')
+(sdk/"rx_open.go").write_text(r'''package zx279133sec
+
+import (
+ "crypto/cipher"
+ "runtime"
+)
+
+// Only the receiver owns these private input snapshots and one-shot results.
+// Driver access and release use the SDK's existing session/slot lifetime rules.
+type RXItem struct {
+ Nonce [12]byte
+ Header [48]byte
+ Body [2048]byte
+ Plain [2048]byte
+ A,L int
+ Ready bool
+}
+type RXBatch struct {
+ ops [8]Op
+ slots [8][]byte
+ offset [8]uint32
+ which [8]int
+}
+func (w *RXBatch) OpenGroup(a cipher.AEAD, items []RXItem) (int,bool) {
+ q,ok:=a.(*quicSECAEAD)
+ if !ok || q.closed.Load() || len(items)<2 || len(items)>len(w.ops){return 0,false}
+ g,ok:=q.AEAD.(*hwGCM)
+ if !ok || g.closed.Load() || g.dev.batcher==nil {return 0,false}
+ defer runtime.KeepAlive(g)
+ d:=g.dev
+ n:=0
+ for i:=range items {
+   r:=&items[i];r.Ready=false
+   l:=r.L-gcmTagSize
+   if l<=0 || l<g.minHWBytes || r.L>len(r.Body) || r.A<=0 || r.A>len(r.Header) || r.A>maxInlineAAD || r.A+r.L>MaxDataLen || uint32(maxInlineAAD+r.L)>d.info.SlotSize {continue}
+   if n>=d.batcher.maxBatch || (d.info.MaxBatch>0 && n>=int(d.info.MaxBatch)){break}
+   off,buf,acq:=d.TryAcquireSlot(); if !acq {break}
+   w.offset[n]=off;w.which[n]=i;w.slots[n]=buf
+   copy(buf[:r.A],r.Header[:r.A]);copy(buf[maxInlineAAD:],r.Body[:r.L])
+   op:=&w.ops[n]
+   *op=Op{SessID:g.sessID,Dir:DirDecrypt,TagLen:gcmTagSize,AADLen:uint16(r.A),AADOff:off,DataOff:off+maxInlineAAD,PayloadLen:uint32(l),Status:-1}
+   copy(op.IV[:12],r.Nonce[:])
+   n++
+ }
+ var err error
+ if n>1{
+    _,err=d.SubmitBatch(w.ops[:n:n])
+    sdkStats.batch.recordSubmit(n)
+ }
+ good:=0
+ for j:=0;j<n;j++{
+   op:=&w.ops[j];r:=&items[w.which[j]];l:=r.L-gcmTagSize
+   if n>1 && err==nil && op.Status==0 {
+      copy(r.Plain[:l],w.slots[j][maxInlineAAD:maxInlineAAD+l])
+      r.Ready=true;good++
+      sdkStats.aesGCM.rx.recordHW(l)
+      quicOpenCalls.Add(1);quicOpenBytes.Add(uint64(l))
+   }
+   d.ReleaseSlot(w.offset[j]);w.slots[j]=nil;*op=Op{}
+ }
+ return good,err!=nil
+}
+''')
+subprocess.run(["gofmt","-w",str(q/"rx_open.go"),str(q/"internal/handshake/rx_open.go"),str(q/"internal/handshake/rx_open_test.go"),str(q/"internal/handshake/updatable_aead.go"),str(sdk/"rx_open.go")],check=True)
