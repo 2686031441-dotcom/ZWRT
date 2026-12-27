@@ -100,8 +100,9 @@ var rxAdaptive=rxLab && os.Getenv("ZX_RX_ADAPT")=="1"
 var rxGrow,rxShrink,rxHigh atomic.Uint64
 // Serialized under receivedPacketMx. No queued data is removed when the limit falls.
 type rxWindow struct{limit int; pops uint64; last,low time.Time}
-func(w *rxWindow) current() int{if w.limit==0{if rxWide{return min(512,rxLimit)};return 256};return w.limit}
+func(w *rxWindow) current() int{if w.limit==0{if rxBurst{return min(1024,rxLimit)};if rxWide{return min(512,rxLimit)};return 256};return w.limit}
 func(w *rxWindow) feedback(depth int,age time.Duration,now time.Time){
+ if rxBurst {w.burstFeedback(depth,age,now);return}
  if rxWide {w.wideFeedback(depth,age,now);return}
  limit:=w.current()
  if depth<limit/4 {if w.low.IsZero(){w.low=now}} else {w.low=time.Time{}}
@@ -113,9 +114,27 @@ func(w *rxWindow) feedback(depth int,age time.Duration,now time.Time){
     w.limit=max(limit-128,256);w.last=now;rxShrink.Add(1)
  }
 }
+var rxBurst=rxLab && os.Getenv("ZX_RX_BURST")=="1"
 var rxWide=rxLab && os.Getenv("ZX_RX_WIDE")=="1"
 var rxDrain=rxLab && os.Getenv("ZX_RX_DRAIN")=="1"
 var rxTurns,rxDequeued atomic.Uint64
+// Leave enough headroom for a burst without repeatedly shrinking during a busy transfer.
+// At most one doubling per 80 ms. Require sustained pressure before reducing the cap.
+func(w *rxWindow) burstFeedback(depth int, age time.Duration, now time.Time) {
+ floor:=min(rxLimit,1024)
+ limit:=w.current()
+ if depth<=limit/8 || age>=55*time.Millisecond {
+   if w.low.IsZero(){w.low=now}
+   if limit>floor && now.Sub(w.low)>=300*time.Millisecond && now.Sub(w.last)>=400*time.Millisecond {
+     w.limit=max(floor,limit/2); w.last=now; w.low=time.Time{};rxShrink.Add(1)
+   }
+   return
+ }
+ w.low=time.Time{}
+ if limit<rxLimit && depth*2>=limit && age<30*time.Millisecond && (w.last.IsZero()||now.Sub(w.last)>=80*time.Millisecond) {
+    w.limit=min(limit*2,rxLimit);w.last=now;rxGrow.Add(1);rxMaximum(&rxHigh,uint64(w.limit))
+ }
+}
 func(w *rxWindow) wideFeedback(depth int,age time.Duration,now time.Time){
  floor:=min(rxLimit,512)
  limit:=w.current()
@@ -172,6 +191,19 @@ func init(){
 ''')
 (q/"rxlab_linux_test.go").write_text('''package quic
 import ("testing";"time")
+func TestRXBoundsBurst(t *testing.T){
+ old,burst:=rxLimit,rxBurst;rxLimit=4096;rxBurst=true;defer func(){rxLimit=old;rxBurst=burst}()
+ var w rxWindow
+ now:=time.Now()
+ if w.current()!=1024{t.Fatal("floor")}
+ w.feedback(600,time.Millisecond,now)
+ w.feedback(1500,time.Millisecond,now.Add(10*time.Millisecond))
+ if w.current()!=2048{t.Fatal("cooldown")}
+ w.feedback(1500,time.Millisecond,now.Add(100*time.Millisecond))
+ if w.current()!=4096{t.Fatal("ceiling")}
+ for range 40{now=now.Add(50*time.Millisecond);w.feedback(3000,time.Second,now)}
+ if w.current()!=1024{t.Fatal("congestion")}
+}
 func TestRXBoundsWide(t *testing.T){
  old,wide:=rxLimit,rxWide;rxLimit=rxBound("4096");rxWide=true;defer func(){rxLimit=old;rxWide=wide}()
  var w rxWindow;now:=time.Now()
