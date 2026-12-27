@@ -49,7 +49,7 @@ end=src.index("func (c *Conn) handleOnePacket",start)
 part=src[start:end]
 body=part[part.index("if rxLab && c.perspective"):part.index("c.receivedPacketMx.Lock()",part.index("processed, err := c.handleOnePacket"))]
 assert body.count("return false, err")==1 and "rxObserve" in body
-body=body.replace("return false, err","""if pre{c.rxPlan.Reset()}
+body=body.replace("return false, err","""if pre{c.rxPlan.Abort()}
  for j:=i+1;j<n;j++ {buf[j].buffer.Decrement();buf[j].buffer.MaybeRelease()}
  c.receivedPacketMx.Lock();c.rxStaged=0;c.receivedPacketMx.Unlock()
  return false,err""")
@@ -99,9 +99,12 @@ import (
  "syscall"
  "time"
  "golang.org/x/sys/unix"
+ sec "zte/zx279133sec"
 )
-var rxLab=os.Getenv("ZX_RX_TEST")=="1"
-var rxAdaptive=rxLab && os.Getenv("ZX_RX_ADAPT")=="1"
+var rxTrial=os.Getenv("ZX_RX_TEST")=="1"
+var rxProd=sec.RXProfile!=""
+var rxLab=rxProd || rxTrial
+var rxAdaptive=!rxProd && rxLab && os.Getenv("ZX_RX_ADAPT")=="1"
 var rxGrow,rxShrink,rxHigh atomic.Uint64
 // Serialized under receivedPacketMx. No queued data is removed when the limit falls.
 type rxWindow struct{limit int; pops uint64; last,low time.Time}
@@ -121,7 +124,7 @@ func(w *rxWindow) feedback(depth int,age time.Duration,now time.Time){
 }
 var rxBurst=rxLab && os.Getenv("ZX_RX_BURST")=="1"
 var rxWide=rxLab && os.Getenv("ZX_RX_WIDE")=="1"
-var rxDrain=rxLab && os.Getenv("ZX_RX_DRAIN")=="1"
+var rxDrain=rxProd || rxLab && os.Getenv("ZX_RX_DRAIN")=="1"
 var rxTurns,rxDequeued atomic.Uint64
 // Leave enough headroom for a burst without repeatedly shrinking during a busy transfer.
 // At most one doubling per 80 ms. Require sustained pressure before reducing the cap.
@@ -155,9 +158,9 @@ func(w *rxWindow) wideFeedback(depth int,age time.Duration,now time.Time){
     w.limit=min(limit*2,rxLimit);w.last=now;rxGrow.Add(1);rxMaximum(&rxHigh,uint64(w.limit))
  }
 }
-var rxPin=rxLab && os.Getenv("ZX_RX_PIN")=="1"
-var rxWake=rxLab && os.Getenv("ZX_RX_WAKE")=="1"
-var rxLimit=rxBound(os.Getenv("ZX_RX_LIMIT"))
+var rxPin=rxProd || rxLab && os.Getenv("ZX_RX_PIN")=="1"
+var rxWake=rxProd || rxLab && os.Getenv("ZX_RX_WAKE")=="1"
+var rxLimit=func()int{if rxProd{return 4096};return rxBound(os.Getenv("ZX_RX_LIMIT"))}()
 func rxBound(v string) int {
  switch v {case "512":return 512;case "1024":return 1024;case "2048":return 2048;case "4096":return 4096}
  return 256
@@ -174,19 +177,22 @@ func rxInspect(c syscall.RawConn){
  }
  rxMaximum(&rxBuf,uint64(size))
 }
+var rxLocks [2]atomic.Bool
 func rxLock(cpu int,counter *atomic.Uint64) func(){
+ if !rxLocks[cpu].CompareAndSwap(false,true){return func(){}}
  runtime.LockOSThread()
  var old,one unix.CPUSet
  one.Set(cpu)
  if unix.SchedGetaffinity(0,&old)!=nil || !old.IsSet(cpu) || unix.SchedSetaffinity(0,&one)!=nil {
-    runtime.UnlockOSThread()
+    runtime.UnlockOSThread();rxLocks[cpu].Store(false)
     return func(){}
  }
  counter.Add(1)
- return func(){if unix.SchedSetaffinity(0,&old)==nil {runtime.UnlockOSThread()}}
+ return func(){if unix.SchedSetaffinity(0,&old)==nil {runtime.UnlockOSThread()};rxLocks[cpu].Store(false)}
 }
 func init(){
- if !rxLab{return}
+ if rxLab {rxRegisterStats()}
+ if !rxTrial{return}
  go func(){for range time.Tick(500*time.Millisecond){
  fmt.Fprintf(os.Stderr,"RXPUT %d %d %d %d %d\\n",rxPutOps.Load(),rxPutCount.Load(),rxPutFull.Load(),rxLate.Load(),rxReaderOK.Load())
  rxLogBatch()
@@ -319,8 +325,20 @@ import (
  "github.com/sagernet/quic-go/internal/wire"
  sec "zte/zx279133sec"
 )
-var rxMode=os.Getenv("ZX_RX_SEC")
-var rxWidth=func()int{if os.Getenv("ZX_RX_WIDTH")=="12"{return 12};return 8}()
+var rxMode=func()string{if rxProd{return "batch"};return os.Getenv("ZX_RX_SEC")}()
+var rxWidth=func()int{if rxProd||os.Getenv("ZX_RX_WIDTH")=="12"{return 12};return 8}()
+func rxProfileGroup()bool{return sec.RXProfile=="group"||sec.RXProfile=="split"}
+func rxProfileSplit()bool{return sec.RXProfile=="split"}
+func rxRegisterStats(){
+ sec.RXReadCounters=func()map[string]uint64{return map[string]uint64{
+ "prepared":handshake.RXPrepared.Load(),"used":handshake.RXUsed.Load(),"header":handshake.RXMemoHits.Load(),
+ "abort_tail":handshake.RXStopTail.Load(),"skipped":handshake.RXSkipped.Load(),"unvisited":handshake.RXUnvisited.Load(),
+ "key":handshake.RXWrongKey.Load(),"pn":handshake.RXWrongPN.Load(),"aad":handshake.RXWrongAD.Load(),"body":handshake.RXWrongBody.Load(),
+ "batch_err":handshake.RXErrors.Load(),"op_err":sec.RXFailed.Load(),"queue_drop":rxDrops.Load(),"peak":rxPeak.Load(),
+ "packets":rxCount.Load(),"samples":rxN.Load(),"wait_us":rxTime.Load(),"max_us":rxMax.Load(),
+ "ingress":rxPutCount.Load(),"ingress_ops":rxPutOps.Load(),"limit":uint64(rxLimit),"width":uint64(rxWidth),"socket":rxBuf.Load(),
+ }}
+}
 func rxLogBatch(){
  fmt.Fprintf(os.Stderr,"RXHEADER %d\n",handshake.RXMemoHits.Load())
  if rxPut {fmt.Fprintln(os.Stderr,"RXPUTMODE 1")}
@@ -364,13 +382,15 @@ import (
 )
 
 var RXMemoHits atomic.Uint64
-var RXMemo = os.Getenv("ZX_RX_TEST")=="1" && os.Getenv("ZX_RX_HEADER")=="1"
+var RXMemo=sec.RXProfile!="" || (os.Getenv("ZX_RX_TEST")=="1" && os.Getenv("ZX_RX_HEADER")=="1")
+var RXStopTail,RXSkipped,RXWrongKey,RXWrongPN,RXWrongAD,RXWrongBody,RXUnvisited atomic.Uint64
 var RXPrepared,RXUsed,RXRejected,RXErrors,RXParallel atomic.Uint64
 var nativeCheck=runtime.GOARCH=="amd64" && os.Getenv("ZX_RX_NATIVE")=="1"
 type RXPlan struct{
  a *updatableAEAD
  key *xorNonceAEAD
  index int
+ visited [12]bool
  protected [12][48]byte
  headerLen [12]int
  items [12]sec.RXItem
@@ -441,25 +461,42 @@ func(p *RXPlan) Submit(n int,parallel bool){
  }else{runRX(&p.left,p.key.aead,p.items[:n])}
  p.a.rxPlan=p
 }
-func(p *RXPlan) Select(i int){p.index=i}
-func(p *RXPlan) Reset(){
+func(p *RXPlan) Select(i int){p.index=i;p.visited[i]=true}
+func(p *RXPlan) Abort(){p.reset(true)}
+func(p *RXPlan) Reset(){p.reset(false)}
+func(p *RXPlan) reset(aborted bool){
  if p.a!=nil && p.a.rxPlan==p{p.a.rxPlan=nil}
  p.a=nil;p.key=nil;p.index=-1
  for i:=range p.items{
    r:=&p.items[i]
+   if r.Ready{
+     switch {case p.visited[i]:RXSkipped.Add(1)
+       case aborted:RXStopTail.Add(1)
+       default:RXUnvisited.Add(1)}
+   }
+   p.visited[i]=false
    r.ReleaseRX()
    if RXMemo {p.headerLen[i]=0;clear(p.protected[i][:])}
    if r.L>16 {clear(r.Body[:r.L])}
    clear(r.Header[:]);clear(r.Nonce[:]);r.Ready=false;r.L=0;r.A=0
  }
 }
-func(p *RXPlan) Close(){p.Reset();if p.jobs!=nil{close(p.jobs);<-p.done;p.jobs=nil}}
+func(p *RXPlan) Close(){p.Abort();if p.jobs!=nil{close(p.jobs);<-p.done;p.jobs=nil}}
 func(a *updatableAEAD) openCurrent(dst,src,ad []byte,pn protocol.PacketNumber)([]byte,error){
  if p:=a.rxPlan;p!=nil && p.a==a && p.index>=0 && p.index<len(p.items){
    i:=p.index;p.index=-1;r:=&p.items[i]
    if r.Ready && p.key==a.rcvAEAD && p.pn[i]==pn && bytes.Equal(r.Header[:r.A],ad) && bytes.Equal(r.Body[:r.L],src){
      r.Ready=false;RXUsed.Add(1)
      return r.TakeRX(dst),nil
+   }
+   if r.Ready {
+     switch {
+     case p.key!=a.rcvAEAD: RXWrongKey.Add(1)
+     case p.pn[i]!=pn: RXWrongPN.Add(1)
+     case !bytes.Equal(r.Header[:r.A],ad): RXWrongAD.Add(1)
+     default: RXWrongBody.Add(1)
+     }
+     r.ReleaseRX()
    }
    if r.L>0 {RXRejected.Add(1)}
  }
@@ -475,6 +512,30 @@ import (
  "testing"
  "github.com/sagernet/quic-go/internal/protocol"
 )
+func TestRXOpenSixRemaining(t *testing.T){
+ old:=nativeCheck;nativeCheck=true;defer func(){nativeCheck=old}()
+ block,_:=aes.NewCipher(make([]byte,16));g,_:=cipher.NewGCM(block)
+ x:=&xorNonceAEAD{aead:g}
+ a:=&updatableAEAD{rcvAEAD:x,nonceBuf:make([]byte,8),invalidPacketLimit:1024,handshakeConfirmed:true,firstRcvdWithCurrentKey:1}
+ p:=new(RXPlan)
+ var src [12][]byte;ad:=[]byte{0x40,0x90}
+ if !p.Start(a){t.Fatal("not ready")}
+ for i:=range src{
+   binary.BigEndian.PutUint64(a.nonceBuf,uint64(i+2))
+   src[i]=x.Seal(nil,a.nonceBuf,bytes.Repeat([]byte{1},1000),ad)
+   copy(p.Header(i),ad)
+   p.Stage(i,len(ad),protocol.PacketNumber(i+2),a.keyPhase.Bit(),append(append([]byte(nil),ad...),src[i]...))
+ }
+ count,used,tail,skip,unknown:=RXPrepared.Load(),RXUsed.Load(),RXStopTail.Load(),RXSkipped.Load(),RXUnvisited.Load()
+ p.Submit(12,false)
+ for i:=0;i<6;i++{
+    p.Select(i);binary.BigEndian.PutUint64(a.nonceBuf,uint64(i+2))
+    if _,e:=a.openCurrent(nil,src[i],ad,protocol.PacketNumber(i+2));e!=nil{t.Fatal(e)}
+ }
+ p.Abort();p.Close()
+ if RXPrepared.Load()-count!=12||RXUsed.Load()-used!=6||RXStopTail.Load()-tail!=6||RXSkipped.Load()!=skip||RXUnvisited.Load()!=unknown||a.rxPlan!=nil{t.Fatal("unbalanced interrupted group")}
+ for i:=range p.items {r:=&p.items[i];if r.Ready||r.Output!=nil||r.L!=0||p.visited[i] {t.Fatal("stale item",i)}}
+}
 func TestRXOpenOrder(t *testing.T){
  origMemo:=RXMemo;RXMemo=true;defer func(){RXMemo=origMemo}()
  old:=nativeCheck;nativeCheck=true;defer func(){nativeCheck=old}()
@@ -513,6 +574,7 @@ func TestRXOpenOrder(t *testing.T){
    if RXRestoreHeader(a,0,raw){t.Fatal("failed packet")}
 
    before:=RXUsed.Load()
+   wk,wp,wa,wb:=RXWrongKey.Load(),RXWrongPN.Load(),RXWrongAD.Load(),RXWrongBody.Load()
    for i,v:=range numbers{
      p.Select(i);header:=ad
      if i==2{v++}
@@ -524,7 +586,7 @@ func TestRXOpenOrder(t *testing.T){
      a.rcvAEAD=x
      if i>0&&i<=5 {if err==nil{t.Fatal("accepted mismatch",i)}} else if err!=nil||!bytes.Equal(plain,out){t.Fatal(i,err)}
    }
-   if RXUsed.Load()-before!=7 {t.Fatal("reuse mismatch")}
+   if RXUsed.Load()-before!=7 || RXWrongKey.Load()!=wk+1 || RXWrongPN.Load()!=wp+1 || RXWrongAD.Load()!=wa+1 || RXWrongBody.Load()!=wb+1 {t.Fatal("reuse mismatch")}
    p.Reset()
    if a.rxPlan!=nil || p.items[0].Ready || p.items[11].Output!=nil {t.Fatal("stale group")}
  }
@@ -539,6 +601,22 @@ import (
  "sync/atomic"
 )
 
+// Only a named opt-in profile or the explicit offline test environment enables RX.
+var RXProfile = func()string{
+ if runtime.GOARCH!="arm64"{return ""}
+ var name string
+ if os.Getenv("ZX_RX_TEST")=="1"{name=os.Getenv("ZX_RX_PROFILE")}else{
+   exe,err:=os.Executable()
+   if err!=nil||exe!="/etc/prism/core/sing-box"{return ""}
+   b,err:=os.ReadFile("/etc/prism/sec-recovery/rx13.mode")
+   if err!=nil{return ""}
+   name=string(b);if len(name)>0&&name[len(name)-1]=='\n'{name=name[:len(name)-1]}
+ }
+ switch name {case "memo","group","split":return name}
+ return ""
+}()
+var RXReadCounters func()map[string]uint64
+func RXSnapshot()map[string]uint64{if RXReadCounters==nil{return nil};return RXReadCounters()}
 var useSlots=os.Getenv("ZX_RX_SLOT")=="1" && os.Getenv("ZX_RX_TEST")=="1"
 var RXLeased,RXReturned,RXFailed atomic.Uint64
 // Only the receiver owns these private input snapshots and one-shot results.
@@ -687,8 +765,8 @@ func rxClient(h packetHandler)*Conn {
  switch v:=h.(type){case *Conn:c=v;case *wrappedConn:if v!=nil&&v.testHooks==nil{c=v.Conn}}
  if c!=nil && c.perspective==protocol.PerspectiveClient{return c};return nil
 }
-var rxPut=rxLab && os.Getenv("ZX_RX_PUT")=="1"
-var rxReadPin=rxLab && os.Getenv("ZX_RX_READPIN")=="1"
+var rxPut=rxProfileGroup() || (!rxProd && rxTrial && os.Getenv("ZX_RX_PUT")=="1")
+var rxReadPin=rxProfileSplit() || (!rxProd && rxTrial && os.Getenv("ZX_RX_READPIN")=="1")
 var rxReaderOK,rxPutOps,rxPutCount,rxPutFull,rxLate atomic.Uint64
 type rxIncoming struct{
  dst *Conn
@@ -777,3 +855,10 @@ func (u *packetUnpacker) rxParseOnce(o handshake.ShortHeaderOpener, data []byte)
 }
 """)
 subprocess.run(["gofmt","-w",str(q/"packet_unpacker.go")],check=True)
+
+# Extend the existing local /zxsec counters without raw packets, addresses or session IDs.
+sc=sdk/"quic_sec.go"
+ss=sc.read_text()
+assert ss.count("type QUICSECTelemetry struct {")==1 and ss.count("return QUICSECTelemetry{")==1
+sc.write_text(ss.replace("type QUICSECTelemetry struct {","type QUICSECTelemetry struct {\n Profile string `json:\"profile\"`\n Receive map[string]uint64 `json:\"receive\"`").replace("return QUICSECTelemetry{","return QUICSECTelemetry{\n Profile:RXProfile,Receive:RXSnapshot(),"))
+subprocess.run(["gofmt","-w",str(sc)],check=True)
