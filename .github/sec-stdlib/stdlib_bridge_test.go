@@ -85,8 +85,8 @@ func TestStdlibProviderContract(t *testing.T) {
 	}
 	wg.Wait()
 	if bad.Load() || calls.Load() != 5 { t.Fatalf("concurrent initialization failed; calls=%d", calls.Load()) }
-	// The standard random-nonce wrapper copies a newly created internal GCM.
-	// Exercise it with the provider registered and generic AES selected.
+	// Exercise the standard random-nonce API with a registered provider and
+	// generic AES selected; preserve prefix handling and roundtrip behavior.
 	random, err := cipher.NewGCMWithRandomNonce(b)
 	if err != nil { t.Fatal(err) }
 	ciphertext := random.Seal(nil, nil, p, nil)
