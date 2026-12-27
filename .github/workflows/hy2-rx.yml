@@ -66,7 +66,7 @@ jobs:
           python3 .github/hy2-rx/prepare.py
           cd core
           CGO_ENABLED=0 go build -p 2 -trimpath -tags "$TAGS" -ldflags "-s -w ${SHARED_LDFLAGS}" -o ../native/sing-box-candidate ./cmd/sing-box
-          USE_UPX=0 EMIT_GZ=0 SINGBOX_VERSION=1.14.8-zxsec.2-secbuf.1-rx.5 bash scripts/build-zte-singbox.sh "$GITHUB_WORKSPACE/artifacts/sing-box-candidate-arm64"
+          USE_UPX=0 EMIT_GZ=0 SINGBOX_VERSION=1.14.8-zxsec.2-secbuf.1-rx.6 bash scripts/build-zte-singbox.sh "$GITHUB_WORKSPACE/artifacts/sing-box-candidate-arm64"
           cd ..
           ZX_RX_SEC=parallel ZX_RX_NATIVE=1 ZX_RX_TEST=1 ZX_RX_ADAPT=1 ZX_RX_LIMIT=4096 ZX_RX_DRAIN=1 ZX_RX_WIDE=1 ZX_RX_BURST=1 ZX_SEC_LANE=1 ZX_RX_WAKE=1 ZX_RX_LARGE=1 python3 .github/sec-transport-opt/interop.py native/sing-box-stock native/sing-box-candidate record/hy2-interop
           cd core

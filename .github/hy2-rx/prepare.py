@@ -248,6 +248,17 @@ subprocess.run(["gofmt","-w",*[str(q/p) for p in ["rxlab_linux.go","rxlab_linux_
 
 # A single workspace is only touched by the current leader. Complete all
 # callback and workspace access before handing ownership to the next leader.
+tracked=Path("core/common/zxsec/aead.go")
+assert "type trackedZXSecAEAD struct" in tracked.read_text()
+tracked.write_text(tracked.read_text()+r'''
+// ZXSECReceiveGCM lends the current backend to synchronous QUIC receive only.
+// The owning tracked session stays alive through both worker completions.
+func (t *trackedZXSecAEAD) ZXSECReceiveGCM() cipher.AEAD {
+ if t==nil || t.closed.Load(){return nil}
+ return t.AEAD
+}
+''')
+subprocess.run(["gofmt","-w",str(tracked)],check=True)
 sdk=Path("core/third_party/go-zx279133-sec")
 p=sdk/"batch_coalescer.go"
 s=p.read_text()
@@ -494,7 +505,10 @@ type RXBatch struct {
 func (w *RXBatch) OpenGroup(a cipher.AEAD, items []RXItem) (int,bool) {
  q,ok:=a.(*quicSECAEAD)
  if !ok || q.closed.Load() || len(items)<2 || len(items)>len(w.ops){return 0,false}
- g,ok:=q.AEAD.(*hwGCM)
+ defer runtime.KeepAlive(q)
+ inner:=q.AEAD
+ if t,tracked:=inner.(interface{ ZXSECReceiveGCM() cipher.AEAD });tracked{inner=t.ZXSECReceiveGCM()}
+ g,ok:=inner.(*hwGCM)
  if !ok || g.closed.Load() || g.dev.batcher==nil {return 0,false}
  defer runtime.KeepAlive(g)
  d:=g.dev
