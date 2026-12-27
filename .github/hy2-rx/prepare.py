@@ -639,7 +639,7 @@ func(t *Transport) rxStage(in *rxIncoming,p receivedPacket)bool{
  h,ok:=(*packetHandlerMap)(t).Get(id)
  if !ok{return false}
  c,ok:=h.(*Conn)
- if !ok || c.perspective!=protocol.PerspectiveClient || c.qlogger!=nil{return false}
+ if !ok || c.perspective!=protocol.PerspectiveClient {return false}
  in.push(c,p)
  return true
 }
@@ -666,6 +666,7 @@ func(in *rxIncoming) flush(){
  }
  if n!=k{
     if closed{rxLate.Add(uint64(n-k))}else{rxDrops.Add(uint64(n-k));rxPutFull.Add(uint64(n-k))}
+    if !closed{c.rxLogShortDrops(in.buf[k:n])}
     for i:=k;i<n;i++{b:=in.buf[i].buffer;b.Decrement();b.MaybeRelease()}
  }
  rxPutOps.Add(1);rxPutCount.Add(uint64(n))
@@ -695,3 +696,14 @@ func TestRXPut(t *testing.T){
 }
 ''')
 subprocess.run(["gofmt","-w",*[str(q/p) for p in ["rx_in_linux.go","rx_in_linux_test.go","transport.go","connection.go"]]],check=True)
+
+with (q/"connection.go").open("a") as f:
+ f.write("""
+func (c *Conn) rxLogShortDrops(batch []receivedPacket) {
+ if c.qlogger==nil {return}
+ for _,p:=range batch {
+  c.qlogger.RecordEvent(qlog.PacketDropped{Raw:qlog.RawInfo{Length:int(p.Size())},Trigger:qlog.PacketDropDOSPrevention})
+ }
+}
+""")
+subprocess.run(["gofmt","-w",str(q/"connection.go")],check=True)
