@@ -54,11 +54,11 @@ body=body.replace("return false, err","""if pre{c.rxPlan.Reset()}
  c.receivedPacketMx.Lock();c.rxStaged=0;c.receivedPacketMx.Unlock()
  return false,err""")
 bulk="""func(c *Conn) rxDrainPackets()(wasProcessed bool, _ error){
- var buf [8]receivedPacket
+ var buf [12]receivedPacket
  left:=maxPacketsToProcess
  c.receivedPacketMx.Lock()
  for left>0 && !c.receivedPackets.Empty(){
-    n:=min(left,len(buf),c.receivedPackets.Len())
+    n:=min(left,rxWidth,c.receivedPackets.Len())
     depth:=c.receivedPackets.Len()
     for i:=0;i<n;i++ {buf[i]=c.receivedPackets.PopFront()}
     c.rxStaged=n-1
@@ -316,10 +316,13 @@ import (
  "fmt"
  "github.com/sagernet/quic-go/internal/handshake"
  "github.com/sagernet/quic-go/internal/wire"
+ sec "zte/zx279133sec"
 )
 var rxMode=os.Getenv("ZX_RX_SEC")
+var rxWidth=func()int{if os.Getenv("ZX_RX_WIDTH")=="12"{return 12};return 8}()
 func rxLogBatch(){
  if rxMode=="batch"||rxMode=="parallel"{
+ fmt.Fprintf(os.Stderr,"RXSLOT %d %d %d\n",sec.RXLeased.Load(),sec.RXReturned.Load(),sec.RXFailed.Load())
  fmt.Fprintf(os.Stderr,"RXSEC %d %d %d %d %d\n",handshake.RXPrepared.Load(),handshake.RXUsed.Load(),handshake.RXRejected.Load(),handshake.RXErrors.Load(),handshake.RXParallel.Load())
  }
 }
@@ -362,15 +365,15 @@ type RXPlan struct{
  a *updatableAEAD
  key *xorNonceAEAD
  index int
- items [8]sec.RXItem
- pn [8]protocol.PacketNumber
+ items [12]sec.RXItem
+ pn [12]protocol.PacketNumber
  left,right sec.RXBatch
  jobs chan int
  done chan struct{}
 }
 func(p *RXPlan) Start(o ShortHeaderOpener)bool{
  a,ok:=o.(*updatableAEAD)
- if !ok || !a.handshakeConfirmed || a.firstRcvdWithCurrentKey==protocol.InvalidPacketNumber || a.invalidPacketLimit<=a.invalidPacketCount+8{return false}
+ if !ok || !a.handshakeConfirmed || a.firstRcvdWithCurrentKey==protocol.InvalidPacketNumber || a.invalidPacketLimit<=a.invalidPacketCount+12{return false}
  x,ok:=a.rcvAEAD.(*xorNonceAEAD)
  if !ok || x.aead.NonceSize()!=12 || x.aead.Overhead()!=16{return false}
  p.key=x;p.a=a;p.index=-1;return true
@@ -388,7 +391,7 @@ func runRX(w *sec.RXBatch,key cipher.AEAD,items []sec.RXItem){
  if nativeCheck {
     for i:=range items{
       r:=&items[i];if r.L<=16{continue}
-      _,err:=key.Open(r.Plain[:0],r.Nonce[:],r.Body[:r.L],r.Header[:r.A])
+      plain,err:=key.Open(r.Plain[:0],r.Nonce[:],r.Body[:r.L],r.Header[:r.A]);r.Output=plain
       r.Ready=err==nil
       if r.Ready{RXPrepared.Add(1)}
     }
@@ -414,7 +417,8 @@ func(p *RXPlan) Reset(){
  p.a=nil;p.key=nil;p.index=-1
  for i:=range p.items{
    r:=&p.items[i]
-   if r.L>16 {clear(r.Plain[:r.L-16]);clear(r.Body[:r.L])}
+   r.ReleaseRX()
+   if r.L>16 {clear(r.Body[:r.L])}
    clear(r.Header[:]);clear(r.Nonce[:]);r.Ready=false;r.L=0;r.A=0
  }
 }
@@ -424,7 +428,7 @@ func(a *updatableAEAD) openCurrent(dst,src,ad []byte,pn protocol.PacketNumber)([
    i:=p.index;p.index=-1;r:=&p.items[i]
    if r.Ready && p.key==a.rcvAEAD && p.pn[i]==pn && bytes.Equal(r.Header[:r.A],ad) && bytes.Equal(r.Body[:r.L],src){
      r.Ready=false;RXUsed.Add(1)
-     return append(dst,r.Plain[:r.L-16]...),nil
+     return r.TakeRX(dst),nil
    }
    if r.L>0 {RXRejected.Add(1)}
  }
@@ -448,10 +452,10 @@ func TestRXOpenOrder(t *testing.T){
  p:=new(RXPlan);defer p.Close()
  for _,parallel:=range []bool{false,true,true}{
    if !p.Start(a){t.Fatal("not ready")}
-   var src [8][]byte
+   var src [12][]byte
    ad:=[]byte{0x40,0x90}
    plain:=bytes.Repeat([]byte{0x44},1170)
-   numbers:=[8]int{55,54,57,56,58,59,60,61}
+   numbers:=[12]int{55,54,57,56,58,59,60,61,65,62,64,63}
    for i,v:=range numbers{
      binary.BigEndian.PutUint64(a.nonceBuf,uint64(v))
      src[i]=x.Seal(nil,a.nonceBuf,plain,ad)
@@ -459,7 +463,7 @@ func TestRXOpenOrder(t *testing.T){
      copy(p.Header(i),ad)
      p.Stage(i,len(ad),protocol.PacketNumber(v),a.keyPhase.Bit(),append(append([]byte(nil),ad...),src[i]...))
    }
-   p.Submit(8,parallel)
+   p.Submit(12,parallel)
    if p.items[1].Ready{t.Fatal("invalid tag")}
    before:=RXUsed.Load()
    for i,v:=range numbers{
@@ -473,9 +477,9 @@ func TestRXOpenOrder(t *testing.T){
      a.rcvAEAD=x
      if i>0&&i<=5 {if err==nil{t.Fatal("accepted mismatch",i)}} else if err!=nil||!bytes.Equal(plain,out){t.Fatal(i,err)}
    }
-   if RXUsed.Load()-before!=3 {t.Fatal("reuse mismatch")}
+   if RXUsed.Load()-before!=7 {t.Fatal("reuse mismatch")}
    p.Reset()
-   if a.rxPlan!=nil || p.items[0].Ready {t.Fatal("stale group")}
+   if a.rxPlan!=nil || p.items[0].Ready || p.items[11].Output!=nil {t.Fatal("stale group")}
  }
 }
 ''')
@@ -484,8 +488,12 @@ func TestRXOpenOrder(t *testing.T){
 import (
  "crypto/cipher"
  "runtime"
+ "os"
+ "sync/atomic"
 )
 
+var useSlots=os.Getenv("ZX_RX_SLOT")=="1" && os.Getenv("ZX_RX_TEST")=="1"
+var RXLeased,RXReturned,RXFailed atomic.Uint64
 // Only the receiver owns these private input snapshots and one-shot results.
 // Driver access and release use the SDK's existing session/slot lifetime rules.
 type RXItem struct {
@@ -495,12 +503,31 @@ type RXItem struct {
  Plain [2048]byte
  A,L int
  Ready bool
+ Output []byte
+ owner *Device
+ slot uint32
+}
+// An acquired slot pins the device mapping until the ordered consumer
+// copies out. Reset also releases unused slots on mismatch, error or close.
+func (r *RXItem) ReleaseRX(){
+ if r.owner!=nil {
+    d,off:=r.owner,r.slot
+    r.Output=nil;r.owner=nil;r.slot=0
+    d.ReleaseSlot(off)
+    RXReturned.Add(1)
+ } else {clear(r.Output);r.Output=nil}
+ r.Ready=false
+}
+func (r *RXItem) TakeRX(dst []byte)[]byte{
+ out:=append(dst,r.Output...)
+ r.ReleaseRX()
+ return out
 }
 type RXBatch struct {
- ops [8]Op
- slots [8][]byte
- offset [8]uint32
- which [8]int
+ ops [12]Op
+ slots [12][]byte
+ offset [12]uint32
+ which [12]int
 }
 func (w *RXBatch) OpenGroup(a cipher.AEAD, items []RXItem) (int,bool) {
  q,ok:=a.(*quicSECAEAD)
@@ -535,14 +562,38 @@ func (w *RXBatch) OpenGroup(a cipher.AEAD, items []RXItem) (int,bool) {
  for j:=0;j<n;j++{
    op:=&w.ops[j];r:=&items[w.which[j]];l:=r.L-gcmTagSize
    if n>1 && err==nil && op.Status==0 {
-      copy(r.Plain[:l],w.slots[j][maxInlineAAD:maxInlineAAD+l])
+      src:=w.slots[j][maxInlineAAD:maxInlineAAD+l:maxInlineAAD+l]
+      if useSlots {
+         r.owner=d;r.slot=w.offset[j];r.Output=src;RXLeased.Add(1)
+      }else{copy(r.Plain[:l],src);r.Output=r.Plain[:l]}
       r.Ready=true;good++
       sdkStats.aesGCM.rx.recordHW(l)
       quicOpenCalls.Add(1);quicOpenBytes.Add(uint64(l))
    }
-   d.ReleaseSlot(w.offset[j]);w.slots[j]=nil;*op=Op{}
+   if n>1 && err==nil && op.Status!=0 {RXFailed.Add(1)}
+   if r.owner==nil {d.ReleaseSlot(w.offset[j])};w.slots[j]=nil;*op=Op{}
  }
  return good,err!=nil
 }
 ''')
 subprocess.run(["gofmt","-w",str(q/"rx_open.go"),str(q/"internal/handshake/rx_open.go"),str(q/"internal/handshake/rx_open_test.go"),str(q/"internal/handshake/updatable_aead.go"),str(sdk/"rx_open.go")],check=True)
+
+(sdk/"rx_slot_test.go").write_text(r'''package zx279133sec
+import ("testing";"sync/atomic";"bytes")
+func TestRXSlotLifetime(t *testing.T){
+ d:=&Device{arena:make([]byte,256),info:Info{SlotSize:256},slotPool:make(chan uint32,1),slotUsed:make([]atomic.Bool,1)}
+ d.slotPool<-0
+ for k:=0;k<100;k++{
+  off,buf,ok:=d.TryAcquireSlot();if !ok{t.Fatal(k)}
+  buf[0]=42
+  r:=RXItem{Ready:true,Output:buf[:1],owner:d,slot:off}
+  if _,_,ok:=d.TryAcquireSlot();ok{t.Fatal("premature reuse")}
+  if k%2==0 {
+    got:=r.TakeRX([]byte{2});buf[0]=0
+    if !bytes.Equal(got,[]byte{2,42}){t.Fatal("result alias")}
+  }else{r.ReleaseRX()}
+  r.ReleaseRX()
+  if r.Ready||r.owner!=nil||r.Output!=nil||len(d.slotPool)!=1||d.state.Load()!=0{t.Fatal("slot leak")}
+ }
+}
+''')
