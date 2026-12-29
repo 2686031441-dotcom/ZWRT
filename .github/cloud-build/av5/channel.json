@@ -1,26 +1,26 @@
 {
-  "id": 501890249,
-  "tag_name": "g7615av5-lite-next-52440562308-1",
-  "name": "G7615AV5 Lite + online update · r39241+3-357a899b0b",
-  "html_url": "https://github.com/2686031441-dotcom/ZWRT/releases/tag/g7615av5-lite-next-52440562308-1",
-  "published_at": "2026-12-29T05:01:03Z",
-  "body": "<!-- g7615av5-lite-release-v1 -->\n# G7615AV5 Lite\n\nOfficial fxfall/ZWRT next: 357a899b0bf523a15bd54599cfa7c78432c957d7\nConfig revision: 3\nImage: g7615av5-lite-next-r39241+3-357a899b0b.bin\nSHA256: f2c730551455c2d66712a5e05ec74f5ff3f9af8c6a5b5abce9883b15d9db8116\nSelected additions: luci-app-fwupdate, luci-app-zmesh\nOffline image checks passed; device upgrade/boot has not been tested by this workflow.\nAutomatic checks only; installing firmware requires user confirmation.\nSource run: https://github.com/2686031441-dotcom/ZWRT/actions/runs/52440562308\n",
+  "id": 502777933,
+  "tag_name": "g7615av5-lite-next-52563728039-1",
+  "name": "G7615AV5 Lite (NNP) + online update · r39248+4-02d5a7c17d",
+  "html_url": "https://github.com/2686031441-dotcom/ZWRT/releases/tag/g7615av5-lite-next-52563728039-1",
+  "published_at": "2026-12-29T17:42:17Z",
+  "body": "<!-- g7615av5-lite-release-v1 -->\n# G7615AV5 Lite\n\nOfficial fxfall/ZWRT nnp: 02d5a7c17d109857e66cd5754ba695bb9052bb81\nConfig revision: 4\nImage: g7615av5-lite-next-r39248+4-02d5a7c17d.bin\nSHA256: f0142d4973abe4b8396e7ba639ef4b5e63d24950b05c16b574204e0632445e33\nSelected additions: luci-app-fwupdate, luci-app-zmesh\nOffline image checks passed; device upgrade/boot has not been tested by this workflow.\nAutomatic checks only; installing firmware requires user confirmation.\nSource run: https://github.com/2686031441-dotcom/ZWRT/actions/runs/52563728039\n",
   "assets": [
     {
-      "name": "g7615av5-lite-next-r39241+3-357a899b0b.bin",
-      "browser_download_url": "https://github.com/2686031441-dotcom/ZWRT/releases/download/g7615av5-lite-next-52440562308-1/g7615av5-lite-next-r39241%2B3-357a899b0b.bin",
-      "size": 19312926,
-      "digest": "sha256:f2c730551455c2d66712a5e05ec74f5ff3f9af8c6a5b5abce9883b15d9db8116"
+      "name": "g7615av5-lite-next-r39248+4-02d5a7c17d.bin",
+      "browser_download_url": "https://github.com/2686031441-dotcom/ZWRT/releases/download/g7615av5-lite-next-52563728039-1/g7615av5-lite-next-r39248%2B4-02d5a7c17d.bin",
+      "size": 19077406,
+      "digest": "sha256:f0142d4973abe4b8396e7ba639ef4b5e63d24950b05c16b574204e0632445e33"
     }
   ],
   "av5": {
     "device": "zte_g7615av5",
     "repository": "2686031441-dotcom/ZWRT",
-    "revision": "r39241+3-357a899b0b",
-    "source_commit": "357a899b0bf523a15bd54599cfa7c78432c957d7",
-    "config_revision": 3,
-    "config_digest": "ce16b5ea8d13801808bb9de73dcde473156b3a8bdeb9825aa98bcd8d913b073b",
-    "sha256": "f2c730551455c2d66712a5e05ec74f5ff3f9af8c6a5b5abce9883b15d9db8116",
-    "promoted_at": "2026-12-29T05:01:04.101Z"
+    "revision": "r39248+4-02d5a7c17d",
+    "source_commit": "02d5a7c17d109857e66cd5754ba695bb9052bb81",
+    "config_revision": 4,
+    "config_digest": "c8dbd59b1289450c652798014bc893c969176389025dc162e07eb77865d96598",
+    "sha256": "f0142d4973abe4b8396e7ba639ef4b5e63d24950b05c16b574204e0632445e33",
+    "promoted_at": "2026-12-29T17:42:17.666Z"
   }
 }
