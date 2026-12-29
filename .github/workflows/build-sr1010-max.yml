@@ -104,7 +104,7 @@ jobs:
         with:
           ref: next
           fetch-depth: 0
-      - name: Sync upstream next while retaining workflow controls
+      - name: Sync official nnp to sr1010-nnp while retaining build controls
         id: source
         run: bash .github/cloud-build/sync-upstream.sh
 

@@ -44,7 +44,7 @@ test('Every excluded package is rejected in the final image manifest', () => {
   const plan = makePlan({}), clean = manifest(plan);
   for (const p of [...EXCLUDED_PACKAGES, 'luci-i18n-zte-sqm-en'])
     assert.throws(() => verifyPackageManifest(clean + `\n${p} - 1`, plan), /Excluded package reappeared/);
-  for (const p of ['kmod-zte-npu', 'kmod-zte-fnoffload', 'kmod-npu-tun', 'zte-core',
+  for (const p of ['kmod-nnp', 'nnp-firmware', 'kmod-tun', 'kmod-dsa', 'zte-core',
     'kmod-wireguard', ...MANDATORY_PACKAGES])
     assert.throws(() => verifyPackageManifest(clean.split('\n').filter(l => !l.startsWith(p + ' ')).join('\n'), plan), /missing/);
 });
@@ -96,14 +96,14 @@ test('Native OpenWrt merge_packages applies removals after device defaults', { s
     $(1) := $$(strip $$(filter-out -$$(patsubst -%,%,$(pkg)) $$(patsubst -%,%,$(pkg)),$$($(1))) $(pkg))
   )
 endef
-DEVICE := luci-app-zte-sqm luci-i18n-zte-sqm-zh-cn npu-qos sqm-npu-policy wireguard-tools luci-proto-wireguard kmod-zte-npu kmod-wireguard
+DEVICE := luci-app-zte-sqm luci-i18n-zte-sqm-zh-cn npu-qos sqm-npu-policy wireguard-tools luci-proto-wireguard kmod-nnp kmod-wireguard
 EXTRA := ` + extra + String.raw`
 $(eval $(call merge_packages,RESULT,$(DEVICE) $(EXTRA)))
 all:
 ` + '\t@printf \'%s\\n\' "$(RESULT)"\n';
   const result = execFileSync('make', ['--no-print-directory', '-f', '-'], { input: program, encoding: 'utf8' }).trim().split(/\s+/);
   for (const p of EXCLUDED_PACKAGES) { assert.ok(result.includes('-' + p)); assert.ok(!result.includes(p)); }
-  for (const p of ['kmod-zte-npu', 'kmod-wireguard', ...MANDATORY_PACKAGES]) assert.ok(result.includes(p));
+  for (const p of ['kmod-nnp', 'kmod-wireguard', ...MANDATORY_PACKAGES]) assert.ok(result.includes(p));
 });
 test('Only SR1010 defaults change; shared AV5 profile and source synchronization remain separate', () => {
   const av5 = JSON.parse(fs.readFileSync(new URL('./av5/profile.json', import.meta.url), 'utf8'));

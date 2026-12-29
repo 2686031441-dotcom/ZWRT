@@ -178,7 +178,7 @@ test('Run #8 naming regression: collect -> verify -> prepare-release, with no ne
       linux_kernel: { version: '7.3.9', release: '1', vermagic: 'a'.repeat(32) },
       profiles: { [device]: { images, image_prefix: prefix, supported_devices: info.supported_devices } } };
     fs.writeFileSync(path.join(target, 'profiles.json'), JSON.stringify(profiles));
-    const packages = ['kmod-zte-npu', 'kmod-zte-fnoffload', 'kmod-npu-tun', 'kmod-zte-rtl8372n',
+    const packages = ['kmod-nnp', 'nnp-firmware', 'kmod-tun', 'kmod-dsa',
       'kmod-usb-storage', 'kmod-usb-storage-uas', 'automount', 'block-mount', 'openssh-sftp-server',
       'zte-core', 'kmod-wireguard', 'kmod-ip6-tunnel', 'firewall4', 'ip-full', 'luci-app-prism', 'luci-app-fwupdate'];
     const manifest = ['kernel - 7.3.9~' + 'a'.repeat(32) + '-r1', ...packages.map(p => p + ' - 7.3.9-r1')].join('\n');
@@ -206,6 +206,12 @@ test('Run #8 naming regression: collect -> verify -> prepare-release, with no ne
       event: 'push', status: 'completed', conclusion: 'success', head_sha: env.GITHUB_SHA,
       run_number: 1, run_attempt: 1 };
     verifyLocal(dir, env.GITHUB_REPOSITORY, run);
+    const updatePath = path.join(out, 'update-manifest.json');
+    const update = JSON.parse(fs.readFileSync(updatePath, 'utf8'));
+    assert.equal(update.branch, 'nnp');
+    fs.writeFileSync(updatePath, JSON.stringify({ ...update, branch: 'next' }));
+    assert.throws(() => verifyLocal(dir, env.GITHUB_REPOSITORY, run), /Wrong updater alias/);
+    fs.writeFileSync(updatePath, JSON.stringify(update));
     // Publication repeats the exclusion check; a clean build-time report alone
     // cannot authorize leaking the policy daemon back into an actual manifest.
     for (const p of ['npu-qos', 'sqm-npu-policy', 'wireguard-tools', 'luci-proto-wireguard']) {

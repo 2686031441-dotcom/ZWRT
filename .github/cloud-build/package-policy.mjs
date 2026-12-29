@@ -10,13 +10,14 @@ export const EXCLUDED_PACKAGES = [
   'luci-app-zte-sqm', 'luci-i18n-zte-sqm-zh-cn', 'luci-proto-wireguard',
   'npu-qos', 'sqm-npu-policy', 'wireguard-tools',
 ];
-// kmod-zte-fnoffload and the platform Kconfig require kmod-wireguard.
-// Keep that kernel dependency; omit only the WireGuard user-facing stack.
-export const REQUIRED_PACKAGES = ['kmod-zte-npu', 'kmod-zte-fnoffload', 'kmod-npu-tun', 'kmod-zte-rtl8372n',
+// NNP replaces split datapath modules. SR1010 Max uses DSA with built-in
+// RTL8372N tagging. Keep the target's WireGuard kernel module only.
+export const REQUIRED_PACKAGES = ['kmod-nnp', 'nnp-firmware', 'kmod-tun', 'kmod-dsa',
   'zte-core', 'kmod-wireguard', 'kmod-usb-storage', 'kmod-usb-storage-uas',
   'automount', 'block-mount', 'openssh-sftp-server', 'kmod-ip6-tunnel', ...GLOBAL_PROVIDERS];
-const LEGACY_REQUIRED = REQUIRED_PACKAGES.filter(p => p !== 'zte-core' && !GLOBAL_PROVIDERS.includes(p))
-  .concat(['wireguard-tools', 'luci-proto-wireguard']);
+const LEGACY_REQUIRED = ['kmod-zte-npu', 'kmod-zte-fnoffload', 'kmod-npu-tun', 'kmod-zte-rtl8372n',
+  'kmod-wireguard', 'kmod-usb-storage', 'kmod-usb-storage-uas', 'automount', 'block-mount',
+  'openssh-sftp-server', 'kmod-ip6-tunnel', 'wireguard-tools', 'luci-proto-wireguard'];
 const DEVICE = 'zte_zxslc-sr1010-max';
 export const DEVICE_PACKAGES_SYMBOL = `CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_${DEVICE}`;
 const check = (ok, message) => { if (!ok) throw new Error(message); };

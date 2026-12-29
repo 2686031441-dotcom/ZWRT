@@ -177,7 +177,7 @@ function main(phase) {
     fs.writeFileSync(path.join(record, 'selected-packages.txt'), plan.packages.join('\n') + '\n');
     fs.writeFileSync(path.join(record, 'excluded-packages.txt'), plan.excluded_packages.join('\n') + '\n');
     writeJson(path.join(record, 'build-provenance.json'), { started_at: new Date().toISOString(),
-      official_repository: 'fxfall/ZWRT', official_branch: 'next', source_commit: process.env.SOURCE_SHA,
+      official_repository: 'fxfall/ZWRT', official_branch: 'nnp', source_commit: process.env.SOURCE_SHA,
       trigger_event: process.env.GITHUB_EVENT_NAME,
       synced_repository_commit: process.env.RELEASE_TARGET,
       firmware_update: updater,
@@ -212,7 +212,7 @@ function main(phase) {
     const sums = fs.readFileSync(path.join(out, 'SHA256SUMS'), 'utf8').trimEnd().split('\n').filter(l => !l.endsWith(`  ${name}`));
     sums.push(`${image.sha256}  ${name}`);
     fs.writeFileSync(path.join(out, 'SHA256SUMS'), sums.join('\n') + '\n');
-    const update = { repository: process.env.GITHUB_REPOSITORY, branch: 'next',
+    const update = { repository: process.env.GITHUB_REPOSITORY, branch: 'nnp',
       revision: verified.metadata.version.revision, source_commit: process.env.SOURCE_SHA,
       image: name, sha256: image.sha256, bytes: fs.statSync(original).size };
     writeJson(path.join(out, 'update-manifest.json'), update);

@@ -43,13 +43,15 @@ git() {
     case "$*" in
       'ls-remote --symref origin HEAD') printf 'ref: refs/heads/%s\tHEAD\n%s\tHEAD\n' "$TEST_DEFAULT" "$TEST_FORK_SHA" ;;
       'config user.name github-actions[bot]'|'config user.email 41898282+github-actions[bot]@users.noreply.github.com') ;;
+      'show-ref --verify --quiet refs/remotes/origin/sr1010-nnp') return "$TEST_SNAPSHOT" ;;
+      'checkout --detach refs/remotes/origin/sr1010-nnp') ;;
       'rev-parse HEAD') printf '%s\n' "$TEST_FORK_SHA" ;;
-      'fetch --no-tags https://github.com/fxfall/ZWRT.git next') ;;
+      'fetch --no-tags https://github.com/fxfall/ZWRT.git refs/heads/nnp') ;;
       'rev-parse FETCH_HEAD') printf '%s\n' "$TEST_SOURCE_SHA" ;;
       "read-tree --reset -u $TEST_SOURCE_SHA") ;;
       "restore --source=$TEST_FORK_SHA --staged --worktree -- .github/workflows .github/cloud-build") ;;
       'diff --cached --exit-code -- .github/workflows'|'diff --cached --quiet') ;;
-      'push origin HEAD:refs/heads/next') return "$TEST_PUSH_STATUS" ;;
+      'push origin HEAD:refs/heads/sr1010-nnp') return "$TEST_PUSH_STATUS" ;;
       *) return 91 ;;
     esac
 }
@@ -57,14 +59,14 @@ export -f git
 exec bash "$1"
 `;
 const own = 'b'.repeat(40), source = 'a'.repeat(40);
-function drySync(ref, defaultBranch = 'next', pushStatus = '0') {
+function drySync(ref, defaultBranch = 'next', pushStatus = '0', snapshot = '1') {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zwrt-route-'));
   try {
     const output = path.join(dir, 'outputs.txt');
     const result = spawnSync('bash', ['-c', fixture, 'sync-fixture', syncScript], {
       encoding: 'utf8', env: { ...process.env, GITHUB_REF: ref, GITHUB_OUTPUT: output,
         GITHUB_STEP_SUMMARY: path.join(dir, 'step-summary.md'), TEST_DEFAULT: defaultBranch, TEST_SOURCE_SHA: source,
-        TEST_FORK_SHA: own, TEST_PUSH_STATUS: pushStatus },
+        TEST_SNAPSHOT: snapshot, TEST_FORK_SHA: own, TEST_PUSH_STATUS: pushStatus },
     });
     return { ...result, outputs: fs.existsSync(output) ? fs.readFileSync(output, 'utf8') : '' };
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
@@ -83,14 +85,19 @@ test('Source sync refuses the historic branch and an unpromoted next', () => {
     ['git ls-remote --symref origin HEAD']);
 });
 
-test('Sync freezes the real upstream next SHA, preserves controls, and pushes only fork next', () => {
+test('Sync freezes the official nnp SHA, preserves controls, and only pushes the SR1010 snapshot', () => {
   const result = drySync('refs/heads/next');
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.outputs, new RegExp('source_sha=' + source + '\\nrepository_sha=' + own));
-  assert.match(result.stderr, /git fetch --no-tags https:\/\/github\.com\/fxfall\/ZWRT\.git next/);
+  assert.match(result.stderr, /git fetch --no-tags https:\/\/github\.com\/fxfall\/ZWRT\.git refs\/heads\/nnp/);
   assert.match(result.stderr, /--staged --worktree -- \.github\/workflows \.github\/cloud-build/);
   assert.deepEqual(result.stderr.split('\n').filter(x => x.startsWith('git push ')),
-    ['git push origin HEAD:refs/heads/next']);
+    ['git push origin HEAD:refs/heads/sr1010-nnp']);
+  assert.doesNotMatch(result.stderr, /git checkout --detach/);
+  const repeat = drySync('refs/heads/next', 'next', '0', '0');
+  assert.equal(repeat.status, 0, repeat.stderr);
+  assert.match(repeat.stderr, /git checkout --detach refs\/remotes\/origin\/sr1010-nnp/);
+  assert.doesNotMatch(repeat.stderr, /git push origin HEAD:refs\/heads\/next/);
   const rejected = drySync('refs/heads/next', 'next', '17');
   assert.equal(rejected.status, 17);
   assert.doesNotMatch(rejected.outputs, /source_sha=/);

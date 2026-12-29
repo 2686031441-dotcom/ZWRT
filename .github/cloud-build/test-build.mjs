@@ -44,7 +44,7 @@ test('Scheduled and explicit push builds use the checked-in profile; manual sele
       assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'build-record/selection.json'), 'utf8')), expected);
       assert.equal(fs.readFileSync(output, 'utf8'), `download_cache=${expected.download_cache}\nccache=${expected.ccache}\n`);
       const provenance = JSON.parse(fs.readFileSync(path.join(dir, 'build-record/build-provenance.json'), 'utf8'));
-      assert.equal(provenance.official_branch, 'next');
+      assert.equal(provenance.official_branch, 'nnp');
       assert.equal(provenance.synced_repository_commit, 'c'.repeat(40));
       {
         assert.equal(provenance.firmware_update.repository, '2686031441-dotcom/ZWRT');
@@ -65,7 +65,7 @@ test('Official updater gets a monotonic revision, matching source hash and safe 
 });
 test('Reject silent loss of packages, drivers, board choice or ramdisk option', () => {
   const plan = makePlan({ prism: true });
-  const config = seedConfig(plan) + ['kmod-zte-npu', 'kmod-zte-fnoffload', 'kmod-npu-tun', 'kmod-zte-rtl8372n',
+  const config = seedConfig(plan) + ['kmod-nnp', 'nnp-firmware', 'kmod-tun', 'kmod-dsa',
     'kmod-usb-storage', 'kmod-usb-storage-uas', 'automount', 'block-mount', 'openssh-sftp-server',
     'zte-core', 'kmod-wireguard', 'kmod-ip6-tunnel'].map(p => `CONFIG_PACKAGE_${p}=y`).join('\n');
   verifyConfig(config, plan);
