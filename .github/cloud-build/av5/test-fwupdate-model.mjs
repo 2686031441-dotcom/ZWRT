@@ -16,7 +16,7 @@ const matches=(name,keys,strict)=>keys.some(k=>k&&(strict
   : normalize(name).includes(k)));
 
 test('AV5 updater model keyword matches Lite aliases and excludes Star and other AV5 channels',()=>{
-  assert.equal(PROFILE.config_revision,3);
+  assert.equal(PROFILE.config_revision,4);
   assert.equal(PROFILE.device_match,'g7615av5-lite-next');
   const plan=makePlan(), config=updateDefaults(repo), keyword=[normalize(PROFILE.device_match)];
   assert.equal(plan.device_match,PROFILE.device_match);

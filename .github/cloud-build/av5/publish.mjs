@@ -51,7 +51,7 @@ export function verifyLocal(root, repository, run) {
     plan.mesh_stack === expected.mesh_stack && plan.mesh_backend === expected.mesh_backend && plan.rootfs_mode === expected.rootfs_mode &&
     isDeepStrictEqual(plan.global_packages, expected.global_packages),
     'Wrong AV5 profile/packages.');
-  check(provenance.official_repository === 'fxfall/ZWRT' && provenance.official_branch === 'next' &&
+  check(provenance.official_repository === 'fxfall/ZWRT' && provenance.official_branch === PROFILE.upstream_branch &&
     provenance.source_sync_mode === 'runner-only; no shared-branch push' &&
     provenance.workflow_commit === run.head_sha && provenance.run_url === 'https://github.com/' + repository + '/actions/runs/' + run.id &&
     validSha(provenance.source_commit) && provenance.synced_repository_commit === run.head_sha &&
@@ -87,7 +87,8 @@ export function verifyLocal(root, repository, run) {
     if (item.name.endsWith('-initramfs.itb')) verifyFit(fs.readFileSync(file));
   }
   const alias = updateImageName(plan.revision, provenance.source_commit);
-  check(update.repository === repository && update.profile === PROFILE.id && update.api_url === channelUrl(repository) &&
+  check(update.branch === 'next' && update.upstream_branch === PROFILE.upstream_branch &&
+    update.repository === repository && update.profile === PROFILE.id && update.api_url === channelUrl(repository) &&
     update.source_commit === provenance.source_commit && update.revision === plan.revision &&
     update.config_digest === plan.config_digest && update.config_revision === plan.config_revision &&
     update.image === alias && update.sha256 === original.sha256 && update.bytes === original.bytes &&
@@ -267,8 +268,8 @@ async function main(phase) {
     '-czf', 'g7615av5-lite-build-record.tar.gz', '-C', 'build-record', '.']);
   const candidate = {
     tag: 'g7615av5-lite-next-' + run.id + '-' + run.run_attempt, target: run.head_sha,
-    title: 'G7615AV5 Lite + online update · ' + update.revision,
-    body: OWNER_MARKER + '\n# G7615AV5 Lite\n\nOfficial fxfall/ZWRT next: ' + provenance.source_commit +
+    title: 'G7615AV5 Lite (NNP) + online update · ' + update.revision,
+    body: OWNER_MARKER + '\n# G7615AV5 Lite\n\nOfficial fxfall/ZWRT ' + provenance.official_branch + ': ' + provenance.source_commit +
       '\nConfig revision: ' + plan.config_revision + '\nImage: ' + update.image + '\nSHA256: ' + update.sha256 +
       '\nSelected additions: ' + plan.packages.join(', ') +
       '\nOffline image checks passed; device upgrade/boot has not been tested by this workflow.' +

@@ -3,12 +3,12 @@ import assert from 'node:assert/strict';
 import { PROFILE, REQUIRED, REQUIRED_FEATURE_FILES, makePlan, seedConfig,
   verifyConfig, verifyManifest, verifyFeatureFiles } from './build-config.mjs';
 
-const plan = () => ({ ...makePlan(), revision: 'r38944+3-c0cdf5d6f4' });
+const plan = () => ({ ...makePlan(), revision: 'r38944+4-c0cdf5d6f4' });
 const config = p => seedConfig(p) + REQUIRED.map(n => `CONFIG_PACKAGE_${n}=y`).join('\n') + '\n';
 const manifest = () => REQUIRED.map(n => `${n} - 1`).join('\n') + '\n';
 
 test('ZMesh migration keeps the agent, controller, UI and updater while removing obsolete requirements', () => {
-  assert.equal(PROFILE.config_revision, 3);
+  assert.equal(PROFILE.config_revision, 4);
   for (const name of ['zmesh-agent', 'zmeshd', 'zmeshd-ir', 'zmesh-ctl', 'luci-app-zmesh',
     'fwupdate', 'luci-app-fwupdate', 'zte-pon-tools', 'luci-app-zte-pon', 'kmod-zte-zx279201',
     'ppp', 'ppp-mod-pppoe', 'luci-proto-ppp'])
@@ -49,7 +49,7 @@ test('root filesystem checks catch missing Mesh executables and removed daemons 
   verifyFeatureFiles(REQUIRED_FEATURE_FILES);
   // firewall4 legitimately provides fw3 -> fw4 as a compatibility link.
   verifyFeatureFiles([...REQUIRED_FEATURE_FILES, 'sbin/fw3']);
-  assert.throws(() => verifyFeatureFiles(REQUIRED_FEATURE_FILES.filter(n => n !== 'usr/sbin/zmesh-agent')), /ZMesh file missing/);
+  assert.throws(() => verifyFeatureFiles(REQUIRED_FEATURE_FILES.filter(n => n !== 'usr/sbin/zmesh-agent')), /AV5 feature file missing/);
   for (const n of ['usr/sbin/zte-fttrd', 'usr/sbin/sqm-npu-ctl', 'usr/sbin/sqm-npu-autorate', 'usr/sbin/npu-qos'])
     assert.throws(() => verifyFeatureFiles([...REQUIRED_FEATURE_FILES, n]), /still embedded/);
   assert.throws(() => verifyManifest(manifest() + 'luci-app-prism - 1\n'), /Excluded AV5 package/);

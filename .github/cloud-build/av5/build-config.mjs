@@ -13,6 +13,7 @@ export const FEATURES = {
   mesh: ['luci-app-zmesh'],
 };
 export const REQUIRED_FEATURE_FILES = [
+  'lib/firmware/nnp/zx279133/nnp.bin', 'usr/sbin/nnp_direct_ft_selftest.sh',
   'usr/sbin/zmesh-agent', 'usr/sbin/zmeshd', 'usr/bin/zmesh-ctl',
   'usr/lib/libzmeshd_ir.so', 'etc/config/zmesh',
   'etc/init.d/zmesh-agent', 'etc/init.d/zmeshd',
@@ -29,7 +30,7 @@ export const FORBIDDEN_FEATURE_FILES = [
 ];
 export function verifyFeatureFiles(paths) {
   const files = new Set(paths);
-  for (const name of REQUIRED_FEATURE_FILES) check(files.has(name), 'Required ZMesh file missing: ' + name);
+  for (const name of REQUIRED_FEATURE_FILES) check(files.has(name), 'Required AV5 feature file missing: ' + name);
   for (const name of FORBIDDEN_FEATURE_FILES) check(!files.has(name), 'Removed feature is still embedded: ' + name);
   return { required_files: REQUIRED_FEATURE_FILES, excluded_files: FORBIDDEN_FEATURE_FILES };
 }
@@ -94,6 +95,7 @@ function bool(value, fallback = false) {
 }
 export function makePlan(inputs = {}, profile = PROFILE) {
   check(profile.id === 'g7615av5-lite' && profile.device === DEVICE && profile.compatible === 'zte,g7615av5', 'Wrong AV5 profile.');
+  check(profile.upstream_repository === 'fxfall/ZWRT' && profile.upstream_branch === 'nnp', 'Wrong AV5 upstream branch.');
   check(Number.isSafeInteger(profile.config_revision) && profile.config_revision > 0, 'Invalid config revision.');
   check(profile.device_match === 'g7615av5-lite-next', 'Wrong AV5 updater model keyword.');
   const packages = [...new Set(profile.packages)].sort();
@@ -114,7 +116,7 @@ export function makePlan(inputs = {}, profile = PROFILE) {
   const parallel_jobs = String(inputs.parallel_jobs ?? profile.parallel_jobs);
   check(['1', '2', '4'].includes(parallel_jobs), 'Parallel jobs must be 1, 2 or 4.');
   const config_digest = crypto.createHash('sha256').update(JSON.stringify({
-    device: profile.device, packages, config_revision: profile.config_revision,
+    upstream_branch: profile.upstream_branch, device: profile.device, packages, config_revision: profile.config_revision,
     required: profile.required_packages, forbidden: profile.forbidden_packages,
     layout: [profile.kernel_offset, profile.kernel_bytes, profile.ubi_offset, profile.ubi_bytes],
     channel_path: profile.channel_path, device_match: profile.device_match, excluded_packages,
@@ -289,7 +291,7 @@ function main(phase) {
     fs.writeFileSync(path.join(record, 'selected-packages.txt'), plan.packages.join('\n') + '\n');
     fs.writeFileSync(path.join(record, 'excluded-packages.txt'), plan.excluded_packages.join('\n') + '\n');
     writeJson(path.join(record, 'build-provenance.json'), { started_at: new Date().toISOString(),
-      official_repository: 'fxfall/ZWRT', official_branch: 'next', source_commit: process.env.SOURCE_SHA,
+      official_repository: PROFILE.upstream_repository, official_branch: PROFILE.upstream_branch, source_commit: process.env.SOURCE_SHA,
       trigger_event: process.env.GITHUB_EVENT_NAME, source_sync_mode: 'runner-only; no shared-branch push',
       synced_repository_commit: process.env.RELEASE_TARGET, firmware_update: updater,
       workflow_commit: process.env.GITHUB_SHA, run_url: `https://github.com/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`,
@@ -325,7 +327,7 @@ function main(phase) {
     const sums = fs.readFileSync(path.join(out, 'SHA256SUMS'), 'utf8').trimEnd().split('\n').filter(l => !l.endsWith(`  ${name}`));
     sums.push(`${image.sha256}  ${name}`);
     fs.writeFileSync(path.join(out, 'SHA256SUMS'), sums.join('\n') + '\n');
-    const update = { repository: process.env.GITHUB_REPOSITORY, branch: 'next', profile: PROFILE.id,
+    const update = { repository: process.env.GITHUB_REPOSITORY, branch: 'next', upstream_branch: PROFILE.upstream_branch, profile: PROFILE.id,
       api_url: channelUrl(process.env.GITHUB_REPOSITORY), config_revision: plan.config_revision, config_digest: plan.config_digest,
       revision: verified.metadata.version.revision, source_commit: process.env.SOURCE_SHA,
       image: name, sha256: image.sha256, bytes: fs.statSync(original).size };

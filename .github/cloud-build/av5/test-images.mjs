@@ -88,6 +88,13 @@ test('collection, embedded channel/revision, updater preparation and independent
     helper('verify-images'); helper('prepare-release');
     const checked = verifyLocal(dir, repo, run);
     assert.equal(checked.update.api_url, 'https://raw.githubusercontent.com/' + repo + '/next/.github/cloud-build/av5/channel.json');
+    assert.equal(checked.update.upstream_branch, 'nnp');
+    assert.equal(checked.provenance.official_branch, 'nnp');
+    for (const directory of ['firmware', 'build-record'])
+      fs.writeFileSync(path.join(dir, directory, 'build-provenance.json'), JSON.stringify({ ...checked.provenance, official_branch: 'next' }));
+    assert.throws(() => verifyLocal(dir, repo, run), /Wrong AV5 build provenance/);
+    for (const directory of ['firmware', 'build-record'])
+      fs.writeFileSync(path.join(dir, directory, 'build-provenance.json'), JSON.stringify(checked.provenance));
     assert.equal(checked.report.embedded_revision_verified, true);
     assert.equal(checked.plan.device_match, PROFILE.device_match);
     assert.equal(checked.report.embedded_device_match_verified, true);
