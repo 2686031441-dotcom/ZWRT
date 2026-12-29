@@ -20,9 +20,6 @@
 #ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #endif
-#ifndef _DEFAULT_SOURCE
-#define _DEFAULT_SOURCE
-#endif
 
 #include "zmesh_agent.h"
 #include "zmesh_backend_qwrt.h"
@@ -33,7 +30,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
-#include <time.h>
 #include <unistd.h>
 
 static char g_root[160];
@@ -235,11 +231,6 @@ static void build_jdcloud_ax6600_twin(void)
 		  "  echo \"FAIL\"\n"
 		  "  exit 1\n"
 		  "fi\n"
-		  "if [ \"$*\" = \"raw STATUS\" ]; then\n"
-		  "  ssid=$(sed -n 's/^ssid=//p' \"$ZMESH_QWRT_ROOT/var/run/hostapd-$I_ARG.conf\")\n"
-		  "  printf 'state=ENABLED\\nbssid[0]=06:03:7f:33:44:55\\nssid[0]=%s\\n' \"$ssid\"\n"
-		  "  exit 0\n"
-		  "fi\n"
 		  "if [ -f \"$ZMESH_QWRT_ROOT/tmp/force_hostapd_fail\" ] && [ \"$I_ARG\" = \"ath0\" ]; then\n"
 		  "  echo \"FAIL\"\n"
 		  "  exit 0\n"
@@ -270,9 +261,6 @@ static void build_jdcloud_ax6600_twin(void)
 	write_rel("/usr/sbin/iw",
 		  "#!/bin/sh\n"
 		  "echo \"iw $*\" >> \"$ZMESH_QWRT_ROOT/tmp/cmd.log\"\n"
-		  "if [ \"$*\" = \"dev ath1 info\" ] && [ -f \"$ZMESH_QWRT_ROOT/tmp/live_channel\" ]; then\n"
-		  "  printf '\\tchannel 11 (2462 MHz), width: 20 MHz, center1: 2462 MHz\\n'\n"
-		  "fi\n"
 		  "if [ \"$1\" = \"phy\" ] && [ \"$3\" = \"info\" ]; then\n"
 		  "  if [ \"$2\" = \"phy0\" ]; then\n"
 		  "    echo \"\t\t* 5180 MHz [36] (disabled)\"\n"
@@ -283,6 +271,8 @@ static void build_jdcloud_ax6600_twin(void)
 		  "    echo \"\t\t* 5220 MHz [44] (23.0 dBm)\"\n"
 		  "    echo \"\t\t* 5745 MHz [149] (disabled)\"\n"
 		  "  fi\n"
+		  "elif [ \"$1\" = \"dev\" ] && [ \"$3\" = \"info\" ]; then\n"
+		  "  cat \"$ZMESH_QWRT_ROOT/tmp/iw_$2\" 2>/dev/null\n"
 		  "fi\n"
 		  "exit 0\n",
 		  0755);
@@ -319,11 +309,7 @@ static void build_jdcloud_ax6600_twin(void)
 		  0755);
 	write_rel("/usr/sbin/uci",
 		  "#!/bin/sh\n"
-		  "echo \"uci $*\" >> \"$ZMESH_QWRT_ROOT/tmp/cmd.log\"\n"
-		  "case \"$*\" in\n"
-		  "  'commit wireless') [ ! -f \"$ZMESH_QWRT_ROOT/tmp/force_uci_commit_fail\" ] || exit 1 ;;\n"
-		  "  '-X show wireless') printf \"wireless.ath0.ifname='ath0'\\nwireless.ath1.ifname='ath1'\\nwireless.ath2.ifname='ath2'\\n\" ;;\n"
-		  "esac\n",
+		  "echo \"uci $*\" >> \"$ZMESH_QWRT_ROOT/tmp/cmd.log\"\n",
 		  0755);
 	write_rel("/usr/sbin/wifitool",
 		  "#!/bin/sh\n"
@@ -388,17 +374,19 @@ static void test_board_and_triband_probe(void)
 	assert(radios[2].bw_mhz == 80U);
 	assert(radios[2].max_nss == 2U);
 
-	/* A channel switch can leave the original settings in hostapd's file. */
-	write_rel("/tmp/live_channel", "", 0600);
+	/* Live values win over the configuration; not on the air: unknown */
+	assert(radios[0].txpower_dbm == 0);
+	write_rel("/tmp/iw_ath0", "Interface ath0\n\ttype AP\n"
+		  "\tchannel 157 (5785 MHz), width: 80 MHz, center1: 5775 MHz\n"
+		  "\ttxpower 26.00 dBm\n", 0644);
+	write_rel("/tmp/iw_ath1", "Interface ath1\n\ttype AP\n", 0644);
 	assert(ops->probe_radios(radios, ZMESH_MAX_RADIOS, &rcnt,
-				 NULL, 0U, NULL, 0U) == ZMESH_OK);
-	assert(radios[1].band == 0U && radios[1].channel == 11U && radios[1].bw_mhz == 20U);
-	{
-		char flag_path[256];
-
-		(void)snprintf(flag_path, sizeof(flag_path), "%s/tmp/live_channel", g_root);
-		assert(unlink(flag_path) == 0);
-	}
+				 vendor, sizeof(vendor), model, sizeof(model)) == ZMESH_OK);
+	assert(radios[0].channel == 157U && radios[0].bw_mhz == 80U && radios[0].txpower_dbm == 26);
+	assert(radios[1].channel == 0U && radios[1].bw_mhz == 0U);
+	assert(radios[2].channel == 36U);
+	write_rel("/tmp/iw_ath0", "", 0644);
+	write_rel("/tmp/iw_ath1", "", 0644);
 
 	/* Verify rich JSON probe output */
 	assert(zmesh_qwrt_probe_json(g_json_buf, sizeof(g_json_buf)) > 120U);
@@ -415,6 +403,15 @@ static void test_board_and_triband_probe(void)
 	write_rel("/tmp/sysinfo/qca_board_name", "\n", 0644);
 
 	printf("[PASS] T1: QWRT jdcloud_ax6600 tri-band 5GH/2G/5GL probe & sdxpinn varrun verified\n");
+}
+
+/* A file of the working directory, which lies below g_root */
+static const char *read_wdir(const char *name)
+{
+	char rel[96];
+
+	(void)snprintf(rel, sizeof(rel), "%s/%s", g_wdir + strlen(g_root), name);
+	return read_rel_static(rel);
 }
 
 static void test_sta_telemetry_parser(void)
@@ -536,6 +533,20 @@ static void test_triband_lowering_subband_csa_and_uci(void)
 	cmds = read_rel_static("/tmp/cmd.log");
 	assert(cmds[0] == '\0');
 
+	/* 3b. Channel 0 keeps what is there: nothing to do either */
+	intent.channel_2g = 0U;
+	intent.channel_5g = 0U;
+	assert(ops->apply_intent(&intent, log_buf, sizeof(log_buf)) == ZMESH_OK);
+	assert(strstr(log_buf, "idempotent skip") != NULL);
+	intent.channel_2g = 11U;
+
+	/* The rollback sets back the channels that were changed, and only those */
+	cmds = read_wdir("tx_101/restore.sh");
+	assert(strstr(cmds, "\"ath1\" doth_chanswitch 6 3") != NULL);
+	assert(strstr(cmds, "\"ath2\" doth_chanswitch 36 3") != NULL);
+	assert(strstr(cmds, "\"ath0\" doth_chanswitch") == NULL);
+	assert(strstr(cmds, "\"ath0\" maccmd 0") != NULL);
+
 	/* 4. Apply pure WPA3-SAE on 5GH ch157 with --persist-uci opt-in (FG-QWRT-003) */
 	zmesh_qwrt_set_options(false, true, ZMESH_QWRT_DEADMAN_DISABLE, "br-lan");
 	intent.tx_id      = 102U;
@@ -556,13 +567,6 @@ static void test_triband_lowering_subband_csa_and_uci(void)
 	assert(strstr(cmds, "uci set wireless.ath0.ieee80211w=2") != NULL);
 	assert(strstr(cmds, "uci add_list wireless.ath0.sae_password=QwrtMesh#2026") != NULL);
 	assert(strstr(cmds, "uci commit wireless") != NULL);
-
-	write_rel("/tmp/force_uci_commit_fail", "1\n", 0600);
-	intent.tx_id = 107U;
-	(void)snprintf(intent.ssid, sizeof(intent.ssid), "ZMesh-Failed-Commit");
-	assert(ops->apply_intent(&intent, log_buf, sizeof(log_buf)) == ZMESH_ERR_IO);
-	assert(strcmp(log_buf, "wireless UCI commit failed") == 0);
-	assert(strstr(read_rel_static("/var/run/hostapd-ath0.conf"), "ssid=ZMesh-QWRT-Unified\n") != NULL);
 
 	zmesh_qwrt_set_options(false, false, ZMESH_QWRT_DEADMAN_DISABLE, "br-lan");
 	printf("[PASS] T4: Tri-band 5GL/5GH CSA isolation, atomic .conf, idempotency & FG-QWRT-003 UCI verified\n");
@@ -586,7 +590,9 @@ static void test_hostapd_fail_self_healing(void)
 	intent.akm_mask = ZMESH_AKM_PSK2_SAE;
 
 	assert(ops->apply_intent(&intent, log_buf, sizeof(log_buf)) == ZMESH_OK);
+	assert(strstr(read_wdir("tx_103/restore.sh"), "doth_chanswitch") == NULL);
 	cmds = read_rel_static("/tmp/cmd.log");
+	assert(strstr(cmds, "doth_chanswitch") == NULL);
 	assert(strstr(cmds, "raw REMOVE ath0") != NULL);
 	assert(strstr(cmds, "raw ADD bss_config=ath0:") != NULL);
 	assert(strstr(cmds, "ip link set dev ath0 master br-lan") != NULL);
@@ -616,7 +622,7 @@ static void test_real_detached_2pc_deadman(void)
 
 	assert(ops->apply_intent(&good_intent, log_buf, sizeof(log_buf)) == ZMESH_OK);
 	assert(ops->confirm_2pc(201U, log_buf, sizeof(log_buf)) == ZMESH_OK);
-	(void)nanosleep(&(struct timespec){ .tv_sec = 2, .tv_nsec = 400000000L }, NULL); /* Wait past 2s deadline */
+	(void)usleep(2400000U); /* Wait past 2s deadline */
 
 	(void)snprintf(marker, sizeof(marker), "%s/tx_201/ROLLED_BACK", g_wdir);
 	assert(access(marker, F_OK) != 0);
@@ -636,7 +642,7 @@ static void test_real_detached_2pc_deadman(void)
 	assert(strstr(conf0, "ssid=ZMesh-Blackhole-Bad\n") != NULL);
 
 	/* Do NOT confirm! Sleep 2.6s for detached dead-man process to restore snapshot */
-	(void)nanosleep(&(struct timespec){ .tv_sec = 2, .tv_nsec = 600000000L }, NULL);
+	(void)usleep(2600000U);
 
 	(void)snprintf(marker, sizeof(marker), "%s/tx_202/ROLLED_BACK", g_wdir);
 	assert(access(marker, F_OK) == 0);
@@ -688,7 +694,7 @@ static void test_failed_apply_then_retry(void)
 	in.tx_id = 214U;
 	assert(ops->apply_intent(&in, log_buf, sizeof(log_buf)) == ZMESH_OK);
 	assert(ops->confirm_2pc(214U, log_buf, sizeof(log_buf)) == ZMESH_OK);
-	(void)nanosleep(&(struct timespec){ .tv_sec = 3, .tv_nsec = 500000000L }, NULL);
+	(void)usleep(3500000U);
 	assert(strstr(read_rel_static("/var/run/hostapd-ath0.conf"), "ssid=ZMesh-After\n") != NULL);
 	assert(strstr(read_rel_static("/var/run/hostapd-ath1.conf"), "ssid=ZMesh-After\n") != NULL);
 

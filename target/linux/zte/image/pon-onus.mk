@@ -27,7 +27,6 @@
 
 ZTE_ONU_COMMON_PACKAGES := \
 	kmod-gpio-button-hotplug \
-	kmod-zte-direct-ge kmod-zte-npu-pon \
 	zte-pon-tools luci-app-zte-pon luci-i18n-zte-pon-zh-cn \
 	npu-qos sqm-npu-policy luci-app-zte-sqm luci-i18n-zte-sqm-zh-cn \
 	kmod-usb-core kmod-usb-storage kmod-usb-storage-uas kmod-loop \
@@ -91,6 +90,7 @@ define Device/zte-zx279132-onu-syzygy
   IMAGE/sysupgrade.bin := ubinize-rootfs-tar | append-metadata
 endef
 
+ifeq ($(SUBTARGET),zx279133)
 define Device/star_sg350h
   $(Device/zte-xgpon-onu-zxboot-ubi)
   DEVICE_VENDOR := STAR
@@ -109,7 +109,9 @@ define Device/zte_f7005mv3
   SUPPORTED_DEVICES += zte,f7005mv3 zte,zxhn-f7005mv3
 endef
 TARGET_DEVICES += zte_f7005mv3
+endif
 
+ifeq ($(SUBTARGET),zx279132)
 define Device/zte_g7615
   $(Device/zte-zx279132-onu-syzygy)
   DEVICE_VENDOR := ZTE
@@ -118,6 +120,8 @@ define Device/zte_g7615
   DEVICE_PACKAGES += \
 	kmod-mt7915e \
 	kmod-mt7916-firmware \
+	kmod-zte-nnp-wed \
+	zte-nnp-wed-diag \
 	wpad-openssl \
 	zte-wlan-caldata \
 	$(ZTE_WIFI_MESH_PACKAGES)
@@ -129,3 +133,15 @@ define Device/zte_g7615
   SUPPORTED_DEVICES += zte,g7615 zte,g7615-cu zte,g7615-ct
 endef
 TARGET_DEVICES += zte_g7615
+
+define Device/zte_g7615-nowifi
+  $(Device/zte-zx279132-onu-syzygy)
+  BOARD_NAME := zte_g7615
+  DEVICE_VENDOR := ZTE
+  DEVICE_MODEL := ZXHN G7615
+  DEVICE_VARIANT := NoWiFi
+  DEVICE_DTS := zx279132-zte-g7615-nowifi
+  SUPPORTED_DEVICES += zte,g7615 zte,g7615-cu zte,g7615-ct
+endef
+TARGET_DEVICES += zte_g7615-nowifi
+endif
