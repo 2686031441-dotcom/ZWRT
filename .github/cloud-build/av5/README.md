@@ -9,9 +9,12 @@ release ownership and update checks. All existing SR1010 Max files are preserved
 `profile.json` has `schedule_enabled: true`. AV5 builds are scheduled for
 05:00 Asia/Shanghai (`0 21 * * *` UTC). GitHub may start scheduled runs later
 than the requested time. Each scheduled run validates the controls, freezes the
-latest official `nnp` commit, builds the Lite image and verifies its contents.
-Successful verified builds enter the independent AV5 publication workflow;
-unchanged source/configuration skips duplicate publication.
+latest official `nnp` commit and checks the live AV5 channel before compiling.
+A matching full source SHA, configuration revision and firmware digest skip
+the build when the promoted release still has the matching firmware asset.
+Cache and job settings do not change firmware identity. A skipped build has
+no publication candidate. Manual runs can still explicitly rebuild a revision.
+The publisher independently rejects duplicate releases.
 
 Manual AV5 runs still require `confirm_build: true`. There is no AV5 push-triggered
 build. Enabling this schedule does not change the configuration revision, firmware

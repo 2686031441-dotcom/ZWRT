@@ -73,6 +73,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       source_sha: ${{ steps.source.outputs.source_sha }}
+      duplicate: ${{ steps.dedupe.outputs.duplicate }}
     steps:
       - name: Read the current official nnp commit
         id: source
@@ -81,9 +82,23 @@ jobs:
           [[ "$source_sha" =~ ^[0-9a-f]{40}$ ]]
           printf 'source_sha=%s\n' "$source_sha" >> "$GITHUB_OUTPUT"
 
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: github.event_name == 'schedule'
+        with:
+          sparse-checkout: .github/cloud-build
+          persist-credentials: false
+      - name: Skip scheduled AV5 builds already published on the AV5 channel
+        id: dedupe
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ steps.source.outputs.source_sha }}
+        run: node .github/cloud-build/av5/scheduled-build.mjs
+
   build:
     name: Build official G7615AV5 Lite firmware
     needs: [check, freeze]
+    if: needs.check.outputs.allowed == 'true' && needs.freeze.result == 'success' && (github.event_name == 'workflow_dispatch' || needs.freeze.outputs.duplicate == 'false')
     runs-on: ubuntu-22.04
     timeout-minutes: 350
     permissions:
