@@ -18,7 +18,8 @@ cache_environment() {
     export CCACHE_BASEDIR="$source_dir"
     export CCACHE_COMPILERCHECK=content
     export CCACHE_SLOPPINESS=
-    export CCACHE_MAXSIZE=15G
+    # 0 disables local eviction by size. prepare_cache also resets restored configs.
+    export CCACHE_MAXSIZE=0
 }
 prepare_cache() {
     cache_environment

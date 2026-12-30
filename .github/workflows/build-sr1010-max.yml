@@ -99,18 +99,31 @@ jobs:
     outputs:
       source_sha: ${{ steps.source.outputs.source_sha }}
       repository_sha: ${{ steps.source.outputs.repository_sha }}
+      duplicate: ${{ steps.dedupe.outputs.duplicate }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: next
           fetch-depth: 0
+      # Sync checks out the older snapshot. Keep the current gate outside that checkout.
+      - name: Preserve scheduled check from the control branch
+        if: github.event_name == 'schedule'
+        run: cp -R .github/cloud-build "$RUNNER_TEMP/sr1010-controls"
       - name: Sync official nnp to sr1010-nnp while retaining build controls
         id: source
         run: bash .github/cloud-build/sync-upstream.sh
+      - name: Check frozen nnp revision against the live SR1010 release
+        id: dedupe
+        if: github.event_name == 'schedule'
+        env:
+          SOURCE_SHA: ${{ steps.source.outputs.source_sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: node "$RUNNER_TEMP/sr1010-controls/scheduled-build.mjs"
 
   build:
     name: Build official SR1010 Max firmware
     needs: [validate, sync]
+    if: needs.sync.result == 'success' && (github.event_name != 'schedule' || needs.sync.outputs.duplicate == 'false')
     runs-on: ubuntu-22.04
     timeout-minutes: 350
     permissions:

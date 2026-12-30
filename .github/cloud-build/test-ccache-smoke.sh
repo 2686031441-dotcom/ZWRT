@@ -8,7 +8,8 @@ export RUNNER_TEMP="$case_root/av5"
 export GITHUB_STEP_SUMMARY="$case_root/summary.md"
 export CCACHE_DIR="$RUNNER_TEMP/zwrt-source/.ccache"
 export CCACHE_BASEDIR="$RUNNER_TEMP/zwrt-source"
-export CCACHE_COMPILERCHECK=content CCACHE_SLOPPINESS= CCACHE_MAXSIZE=15G
+export CCACHE_COMPILERCHECK=content CCACHE_SLOPPINESS=
+unset CCACHE_MAXSIZE
 real_cc=$(command -v gcc)
 cache=$(command -v ccache)
 mkdir -p "$GITHUB_WORKSPACE/build-record" "$RUNNER_TEMP/zwrt-source/tools"
@@ -17,7 +18,12 @@ printf '#include "value.h"\nint value(void) { return VALUE; }\n' > "$RUNNER_TEMP
 printf '#define VALUE 1\n' > "$RUNNER_TEMP/zwrt-source/value.h"
 printf '#!/bin/sh\nexec "%s" "$@"\n' "$real_cc" > "$RUNNER_TEMP/zwrt-source/tools/gcc"
 chmod +x "$RUNNER_TEMP/zwrt-source/tools/gcc"
-bash "$control_dir/build.sh" ccache-prepare
+prepare_and_check_limit() {
+    # Read the persisted value outside build.sh, without an environment override.
+    bash "$control_dir/build.sh" ccache-prepare
+    test "$("$cache" --get-config max_size)" = 0
+}
+prepare_and_check_limit
 compile() { (cd "$RUNNER_TEMP/zwrt-source"; "$cache" tools/gcc -c test.c -o test.o); }
 counter() { "$cache" --print-stats | awk -v key="$1" '$1==key {print $2; found=1} END {if(!found)print 0}'; }
 hits() { echo $(( $(counter direct_cache_hit) + $(counter preprocessed_cache_hit) )); }
@@ -31,7 +37,10 @@ cp -a "$RUNNER_TEMP/zwrt-source" "$case_root/star/zwrt-source"
 export RUNNER_TEMP="$case_root/star"
 export CCACHE_DIR="$RUNNER_TEMP/zwrt-source/.ccache" CCACHE_BASEDIR="$RUNNER_TEMP/zwrt-source"
 touch -t 200001010000 "$RUNNER_TEMP/zwrt-source/tools/gcc"
-bash "$control_dir/build.sh" ccache-prepare
+# Simulate a shared cache saved before the local limit was removed.
+"$cache" --max-size 15G
+test "$("$cache" --get-config max_size)" != 0
+prepare_and_check_limit
 compile
 test "$(hits)" -ge 1
 test "$(counter cache_miss)" -eq 0

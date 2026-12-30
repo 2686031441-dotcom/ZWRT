@@ -1,8 +1,10 @@
 # SR1010 Max nnp 云编译
 
-星云 MAX 的定时、手动和显式推送构建均使用 `fxfall/ZWRT` 的 `nnp` 公开测试分支。工作流入口仍在本仓库的 `next`，AV5 继续使用官方 `next`。旧 `master` 只作历史归档；不要选它手动运行旧的构建或发布流程。
+星云 MAX 的定时、手动和显式推送构建均使用 `fxfall/ZWRT` 的 `nnp` 公开测试分支。工作流入口仍在本仓库的 `next`。AV5 使用独立的构建和发布通道。
 
 ## 自动与手动构建
+
+定时任务同步后，按星云 Latest 的更新清单摘要、机型、镜像大小、镜像哈希和完整官方提交判断是否已有相同固件。相同时跳过编译和发布，保留现有固件。缺包、摘要变化或出现新提交时继续构建。如果只改变了选包但官方源码未变，需用手动入口重编。AV5 独立判断，不能代替星云的发布记录。
 
 - 将本 Fork 的默认分支切到 `next` 后，**Build SR1010 Max - Official** 每天北京时间 **03:00** 自动运行（UTC 前一天 19:00，`0 19 * * *`）。GitHub 调度可能延迟；任务排队，不中止在跑构建。
 - 定时构建读取 `scheduled-inputs.json`，保留 Prism、官方固件更新插件、sysupgrade 与 initramfs 救援镜像，4 线程编译，并复用下载缓存和编译缓存；不继承上一次手动选项。
@@ -48,7 +50,9 @@
 
 ## 编译缓存
 
-每日和手动构建默认启用 ccache，同时选择 `CONFIG_DEVEL=y`、`CONFIG_CCACHE=y`，并在 defconfig 后核验。与 AV5 共用 `zwrt-ccache-v1-<runner.os>-zte-zx279133-` 恢复前缀、源码根目录 `.ccache` 和 15 GB 容量；每次保存追加 run ID 与 attempt，以保存本轮新增内容。恢复在源码检出之后执行。
+每日和手动构建默认启用 ccache，同时选择 `CONFIG_DEVEL=y`、`CONFIG_CCACHE=y`，并在 defconfig 后核验。与 AV5 共用 `zwrt-ccache-v1-<runner.os>-zte-zx279133-` 恢复前缀和源码根目录 `.ccache`。每次保存追加 run ID 与 attempt，以保存本轮新增内容。恢复在源码检出之后执行。
+
+星云编译前设置 `CCACHE_MAXSIZE=0`，同时把恢复的缓存配置写为 `max_size=0`，清除旧快照中的 15 GB 本地上限。实际可用空间仍受运行器磁盘和 GitHub Actions 仓库缓存配额约束。保留磁盘检查，不调整仓库计费或清理其他工作流缓存。
 
 采用 `CCACHE_COMPILERCHECK=content` 和空的 `CCACHE_SLOPPINESS`；不放宽时间宏等检查，也不为缓存开启 all_kmods。相同编译器内容、源码和选项才可能复用；机型配置、头文件、编译器或选项不同的部分会重新编译。共享缓存不等于共享工具链、build_dir 或成品固件，两个机型继续独立配置、核验和发布。
 
