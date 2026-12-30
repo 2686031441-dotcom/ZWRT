@@ -204,7 +204,7 @@ upload releases, modify network adapters or connect to any router. Before changi
 the default branch, also compare all existing Star control files with the saved
 baseline; additions alone must not alter their blob hashes.
 
-The local 15G compiler-cache limit does not change the repository's GitHub cache
-storage quota. GitHub stores separate compressed snapshots and can evict old ones
-when the repository quota is reached; restoring a large cache also adds transfer
-and extraction time. This limit is shared by both device build entry points.
+AV5 uses `CCACHE_MAXSIZE=0` for both scheduled and manual builds. It resets
+the size limit after restoring a shared snapshot, including snapshots created
+with a finite limit. The available runner disk and GitHub cache storage quota
+still apply. The SR1010 build sets its own local limit.

@@ -17,7 +17,7 @@ cache_environment() {
     export CCACHE_BASEDIR="$source_dir"
     export CCACHE_COMPILERCHECK=content
     export CCACHE_SLOPPINESS=
-    export CCACHE_MAXSIZE="${CCACHE_MAXSIZE:-15G}"
+    export CCACHE_MAXSIZE="${CCACHE_MAXSIZE:-0}"
 }
 case "${1:-}" in
 environment|source|diagnostics)
