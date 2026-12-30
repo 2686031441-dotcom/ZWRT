@@ -103,6 +103,59 @@ test('Sync freezes the official nnp SHA, preserves controls, and only pushes the
   assert.doesNotMatch(rejected.outputs, /source_sha=/);
 });
 
+test('AV5 workflow edits on next cannot block an existing SR1010 snapshot or change its workflows', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sr1010-sync-'));
+  try {
+    const result = spawnSync('bash', ['-eu', '-c', String.raw`
+      git init -q -b nnp official
+      git init -q -b next controls
+      git init -q --bare -b next fork.git
+      cd official
+      mkdir -p .github/workflows
+      echo upstream > .github/workflows/foreign.yml
+      echo v1 > source
+      git add .
+      git commit -qm v1
+      cd ../controls
+      mkdir -p .github/workflows .github/cloud-build
+      echo old > .github/workflows/build-g7615av5-lite.yml
+      echo saved > .github/cloud-build/control
+      git add .
+      git commit -qm controls
+      git remote add origin "$ROOT/fork.git"
+      git config "url.$ROOT/official.insteadOf" https://github.com/fxfall/ZWRT.git
+      git push -q origin HEAD:next
+      bash "$1"
+      snapshot=$(git rev-parse origin/sr1010-nnp)
+      git checkout -q next
+      echo changed > .github/workflows/build-g7615av5-lite.yml
+      git commit -qam av5
+      git push -q origin HEAD:next
+      next=$(git rev-parse HEAD)
+      bash "$1"
+      test "$(git rev-parse origin/sr1010-nnp)" = "$snapshot"
+      git checkout -q next
+      echo v2 > ../official/source
+      git -C ../official commit -qam v2
+      bash "$1"
+      test "$(git show origin/sr1010-nnp:source)" = v2
+      test "$(git rev-parse origin/sr1010-nnp^)" = "$snapshot"
+      git diff --exit-code "$snapshot" origin/sr1010-nnp -- .github/workflows .github/cloud-build
+      test "$(git rev-parse origin/next)" = "$next"
+      test "$(git show origin/next:.github/workflows/build-g7615av5-lite.yml)" = changed
+      tail -2 "$GITHUB_OUTPUT" | grep -Fx "source_sha=$(git -C ../official rev-parse HEAD)"
+    `, 'local-sync', syncScript], {
+      cwd: dir, encoding: 'utf8', timeout: 30000,
+      env: { PATH: process.env.PATH, HOME: dir, ROOT: dir, GIT_CONFIG_NOSYSTEM: '1',
+        GIT_ALLOW_PROTOCOL: 'file', GIT_AUTHOR_NAME: 'fixture', GIT_COMMITTER_NAME: 'fixture',
+        GIT_AUTHOR_EMAIL: 'test@example.invalid', GIT_COMMITTER_EMAIL: 'test@example.invalid',
+        GITHUB_REF: 'refs/heads/next', GITHUB_OUTPUT: path.join(dir, 'outputs'),
+        GITHUB_STEP_SUMMARY: path.join(dir, 'summary') },
+    });
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('Legacy direct publish script fails closed without reading or writing a release', () => {
   const actual = spawnSync('/bin/bash', [parkedPublish], { encoding: 'utf8',
     env: { ...process.env, GITHUB_REF: 'refs/heads/next', PATH: '' },
