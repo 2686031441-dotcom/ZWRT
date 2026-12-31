@@ -156,7 +156,7 @@ export function verifyLocal(root, repo, run) {
   const plan = load(firmware, 'selection.json'), update = load(firmware, 'update-manifest.json');
   for (const name of ['build-provenance.json', 'image-verification.json', 'selection.json'])
     check(isDeepStrictEqual(load(firmware, name), load(record, name)), 'Record/artifact mismatch: ' + name);
-  check(provenance.official_repository === 'fxfall/ZWRT' && provenance.official_branch === 'nnp' &&
+  check(provenance.official_repository === 'fxfall/ZWRT' && provenance.official_branch === 'master' &&
     provenance.workflow_commit === run.head_sha && provenance.run_url === `https://github.com/${repo}/actions/runs/${run.id}` &&
     sha(provenance.source_commit) && sha(provenance.synced_repository_commit) &&
     provenance.selection?.local_patches === false && isDeepStrictEqual(provenance.selection, plan), 'Wrong source/run provenance');
@@ -186,7 +186,7 @@ export function verifyLocal(root, repo, run) {
     if (item.name.endsWith('-initramfs.itb')) verifyFit(fs.readFileSync(file));
   }
   const alias = updateImageName(report.metadata.version.revision, provenance.source_commit);
-  check(update.repository === repo && update.branch === 'nnp' && update.source_commit === provenance.source_commit &&
+  check(update.repository === repo && update.branch === 'master' && update.source_commit === provenance.source_commit &&
     update.revision === report.metadata.version.revision && update.image === alias && update.sha256 === original[0].sha256 &&
     update.bytes === original[0].bytes && digest(path.join(firmware, alias)) === original[0].sha256, 'Wrong updater alias/manifest');
   const allowed = new Set([...report.images.map(i => i.name), manifests[0], alias, 'SHA256SUMS',
@@ -234,18 +234,18 @@ async function main(phase) {
     attestation.sha256 === update.sha256, 'Unverified candidate handoff');
   execFileSync('tar', ['--sort=name', '--mtime=@0', '--owner=0', '--group=0', '--numeric-owner', '-czf',
     'sr1010-max-build-record.tar.gz', '-C', 'build-record', '.']);
-  const body = `${OWNER_MARKER}\n# SR1010 MAX / 星云 MAX — nnp 最新固件\n\n` +
-    `- 官方源码：fxfall/ZWRT nnp，提交 \`${provenance.source_commit}\`。\n` +
+  const body = `${OWNER_MARKER}\n# SR1010 MAX / 星云 MAX — master 最新固件\n\n` +
+    `- 官方源码：fxfall/ZWRT master，提交 \`${provenance.source_commit}\`。\n` +
     `- 固件版本：\`${update.revision}\`；SHA256：\`${update.sha256}\`。\n` +
     `- 选包：${plan.packages.join(', ')}；无以前的本地 Prism 分流及实验 NPU 补丁。\n` +
     `- 构建记录：https://github.com/${repo}/actions/runs/${run.id}\n` +
     '- 新版本附件完整校验后才切换 Latest；此前可用版本不参与暂存上传。\n' +
     '- 已核验机型、镜像、设备树、分区、软件包及 ABI；升级前仍需 sysupgrade -T 与配置兼容性检查。\n' +
-    '- 官方 nnp 为公开测试分支，使用统一 NNP 驱动与微码。跨分支升级前请导出配置并核对适配。\n' +
+    '- 本包要求 ZWRT U-Boot、只读 stage2 和 0x780000 起始的 14.5 MiB 内核分区。旧 0x600000 布局禁止直接升级或强刷。\n' +
     '- 后台只自动检查；下载、刷入由用户确认。\n';
   // Keep the stable tag namespace recognized by the AV5 Latest guard.
   const candidate = { tag: `sr1010-max-next-${run.id}-${run.run_attempt}`, target: provenance.synced_repository_commit,
-    revision: update.revision, source_commit: provenance.source_commit, title: 'SR1010 MAX nnp · 最新固件', body };
+    revision: update.revision, source_commit: provenance.source_commit, title: 'SR1010 MAX master · 标准 FIT（需 ZWRT U-Boot）', body };
   const files = fs.readdirSync('firmware').map(name => ({ name, file: path.join('firmware', name) }));
   files.push({ name: 'sr1010-max-build-record.tar.gz', file: 'sr1010-max-build-record.tar.gz' });
   for (const f of files) { f.bytes = fs.statSync(f.file).size; f.sha256 = digest(f.file); }

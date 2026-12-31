@@ -6,7 +6,7 @@ import { updateImageName } from './build-config.mjs';
 
 // Check only the Star OTA channel. A snapshot branch can advance even when a build fails.
 export async function alreadyPublished(api, source) {
-  if (!/^[a-f0-9]{40}$/.test(source)) throw Error('Invalid frozen nnp SHA');
+  if (!/^[a-f0-9]{40}$/.test(source)) throw Error('Invalid frozen master SHA');
   const r = await api.request('GET', '/releases/latest');
   if (!r || r.draft || r.prerelease || !r.published_at || !r.body?.startsWith(OWNER_MARKER) ||
       !/^sr1010-max-next-[1-9]\d*-[1-9]\d*$/.test(r.tag_name) || !Array.isArray(r.assets)) return false;
@@ -19,7 +19,7 @@ export async function alreadyPublished(api, source) {
   const revision = image.name.match(/-(r\d+(?:\+\d+)?-[0-9a-f]{7,40})\.bin$/)?.[1];
   if (!revision || !source.startsWith(revision.split('-')[1]) || updateImageName(revision,source) !== image.name) return false;
   // Reconstruct the exact bytes published by build-config.mjs, including the full upstream SHA.
-  const expected = JSON.stringify({repository:api.repo,branch:'nnp',revision,source_commit:source,
+  const expected = JSON.stringify({repository:api.repo,branch:'master',revision,source_commit:source,
     image:image.name,sha256:image.digest.slice(7),bytes:image.size},null,2)+'\n';
   return manifest.size === Buffer.byteLength(expected) &&
     manifest.digest === 'sha256:' + createHash('sha256').update(expected).digest('hex');
@@ -54,7 +54,7 @@ async function main() {
   if (event !== 'schedule') throw Error('Expected scheduled build');
   const duplicate = await alreadyPublished(api,source);
   fs.appendFileSync(out,'duplicate='+duplicate+'\n');
-  const message = 'SR1010 Max nnp '+source+(duplicate?' is already published. Skipping build.':' needs a build.');
+  const message = 'SR1010 Max master '+source+(duplicate?' is already published. Skipping build.':' needs a build.');
   fs.appendFileSync(summary,message+'\n');
   console.log(message);
 }

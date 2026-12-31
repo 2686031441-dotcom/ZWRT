@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
-import { inspectSysupgrade, verifyBuildConsistency, verifyFit } from './image-integrity.mjs';
+import { KERNEL_LIMIT, inspectSysupgrade, verifyBuildConsistency, verifyFit } from './image-integrity.mjs';
 import { imagePackageManifest } from './image-package-manifest.mjs';
 import { PACKAGE_POLICY, MANDATORY_PACKAGES, EXCLUDED_PACKAGES, packagePolicy, targetConfigLines,
   CONFLICTING_PROVIDERS, isExcludedPackage, verifyPackageManifest, packageVerification, verifyPackageReport } from './package-policy.mjs';
@@ -122,9 +122,9 @@ export function verifyPartitionSizes(entries) {
   const kernel = entries.filter(e => /^sysupgrade-[^/]+\/kernel$/.test(e.name));
   const root = entries.filter(e => /^sysupgrade-[^/]+\/root$/.test(e.name));
   check(kernel.length === 1 && root.length === 1, 'Expected one sysupgrade kernel and rootfs.');
-  check(kernel[0].size > 0 && kernel[0].size <= 16 * 1024 ** 2, 'Kernel exceeds the SR1010 Max 16 MiB slot.');
+  check(kernel[0].size > 0 && kernel[0].size <= KERNEL_LIMIT, 'Kernel exceeds the SR1010 Max 14.5 MiB slot.');
   check(root[0].size > 0 && root[0].size <= 106 * 1024 ** 2, 'Rootfs exceeds the SR1010 Max UBI partition.');
-  return { kernel_bytes: kernel[0].size, kernel_limit_bytes: 16 * 1024 ** 2,
+  return { kernel_bytes: kernel[0].size, kernel_limit_bytes: KERNEL_LIMIT,
     rootfs_bytes: root[0].size, rootfs_limit_bytes: 106 * 1024 ** 2 };
 }
 export function readTarEntries(file) {
@@ -177,7 +177,7 @@ function main(phase) {
     fs.writeFileSync(path.join(record, 'selected-packages.txt'), plan.packages.join('\n') + '\n');
     fs.writeFileSync(path.join(record, 'excluded-packages.txt'), plan.excluded_packages.join('\n') + '\n');
     writeJson(path.join(record, 'build-provenance.json'), { started_at: new Date().toISOString(),
-      official_repository: 'fxfall/ZWRT', official_branch: 'nnp', source_commit: process.env.SOURCE_SHA,
+      official_repository: 'fxfall/ZWRT', official_branch: 'master', source_commit: process.env.SOURCE_SHA,
       trigger_event: process.env.GITHUB_EVENT_NAME,
       synced_repository_commit: process.env.RELEASE_TARGET,
       firmware_update: updater,
@@ -212,7 +212,7 @@ function main(phase) {
     const sums = fs.readFileSync(path.join(out, 'SHA256SUMS'), 'utf8').trimEnd().split('\n').filter(l => !l.endsWith(`  ${name}`));
     sums.push(`${image.sha256}  ${name}`);
     fs.writeFileSync(path.join(out, 'SHA256SUMS'), sums.join('\n') + '\n');
-    const update = { repository: process.env.GITHUB_REPOSITORY, branch: 'nnp',
+    const update = { repository: process.env.GITHUB_REPOSITORY, branch: 'master',
       revision: verified.metadata.version.revision, source_commit: process.env.SOURCE_SHA,
       image: name, sha256: image.sha256, bytes: fs.statSync(original).size };
     writeJson(path.join(out, 'update-manifest.json'), update);

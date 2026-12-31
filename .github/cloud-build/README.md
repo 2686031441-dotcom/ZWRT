@@ -1,6 +1,8 @@
-# SR1010 Max nnp 云编译
+# SR1010 Max master 云编译
 
-星云 MAX 的定时、手动和显式推送构建均使用 `fxfall/ZWRT` 的 `nnp` 公开测试分支。工作流入口仍在本仓库的 `next`。AV5 使用独立的构建和发布通道。
+星云 MAX 的定时、手动和显式推送构建均使用 `fxfall/ZWRT` 的 `master` 分支。工作流入口仍在本仓库的 `next`。AV5 使用独立的构建和发布通道。
+
+新版升级包要求设备已安装 ZWRT U-Boot，且内核分区从 `0x780000` 开始。旧版 `0x600000` 布局不能直接升级，禁止强刷。
 
 ## 自动与手动构建
 
@@ -10,7 +12,7 @@
 - 定时构建读取 `scheduled-inputs.json`，保留 Prism、官方固件更新插件、sysupgrade 与 initramfs 救援镜像，4 线程编译，并复用下载缓存和编译缓存；不继承上一次手动选项。
 - 手动运行：进入 **Actions → Build SR1010 Max - Official → Run workflow**，选择 `next`。手动、定时及显式推送构建统一固定保留 Prism 和官方固件更新插件，其余额外插件默认不选；ccache 默认开启，可单独关闭。
 - 普通构建控制文件改动推送到 `next` 只运行自检；只有定时、手动或符合路径过滤且提交信息含 `[build-firmware]` 的 `next` 推送才进行完整构建。
-- 按 `nnp` 的机型定义核对 `kmod-nnp`、`nnp-firmware`、`kmod-tun` 和 `kmod-dsa`，同时保留 USB 存储/自动挂载、SFTP 和 IPv6 隧道；在配置和实际设备 manifest 中核对，缺失即失败。
+- 按 `master` 的机型定义核对 `kmod-nnp`、`nnp-firmware`、`kmod-tun` 、`kmod-dsa` 和 `kmod-zte-rtl8372n`，同时保留 USB 存储/自动挂载、SFTP 和 IPv6 隧道；在配置和实际设备 manifest 中核对，缺失即失败。
 
 ## 星云 MAX 预装精简策略
 
@@ -31,14 +33,14 @@
 ## 每次执行
 
 1. 检查分支门禁、脚本语法、选包和镜像核验逻辑。
-2. 读取 `fxfall/ZWRT` 官方 `nnp`，把快照同步到本 Fork 的 `sr1010-nnp`。若 `next` 尚未设为默认分支，在同步前停止。保留 `.github/workflows` 与云编译控制目录；普通推送遇到并发冲突即停止，不强推。
+2. 读取 `fxfall/ZWRT` 官方 `master`，把快照同步到本 Fork 的 `sr1010-master`。若 `next` 尚未设为默认分支，在同步前停止。保留 `.github/workflows` 与云编译控制目录；普通推送遇到并发冲突即停止，不强推。
 3. 在独立目录检出确切的官方提交和完整历史，核对 feeds 固定提交，再解析配置、下载源码并编译；不叠加以前的本地运行补丁。
-4. 按同一机型的编译产物 profile 校验实际文件名、SHA256、fwtool CRC、tar、内核封装、FIT、设备树和分区、SquashFS、软件包清单与 ABI。不接受缺失或歧义文件。
+4. 按同一机型的编译产物 profile 校验实际文件名、SHA256、fwtool CRC、tar、标准 FIT、只读 stage2、设备树和分区、SquashFS、软件包清单与 ABI。不接受缺失或歧义文件。
 5. 复核保留组件与版本号，生成固件和版本化更新文件，在 **Actions / Artifacts** 保存通过核验的固件、`SHA256SUMS`、构建来源和日志（保留 14 天）；失败则保留现有诊断记录。
 
 ## 发布与升级
 
-构建仍只生成并核验 Artifacts。独立的 **Publish verified SR1010 Max firmware** 在由本仓库 `next` 发起的 `nnp` 固件成功构建后执行：只读任务重新核对来源、镜像、配置、SHA256 和软件包；随后最小写权限任务把所有附件上传到新的私有草稿，核对 GitHub 大小与 SHA256 后，才一次公开新版本并设为 Latest。
+构建仍只生成并核验 Artifacts。独立的 **Publish verified SR1010 Max firmware** 在由本仓库 `next` 发起的 `master` 固件成功构建后执行：只读任务重新核对来源、镜像、配置、SHA256 和软件包；随后最小写权限任务把所有附件上传到新的私有草稿，核对 GitHub 大小与 SHA256 后，才一次公开新版本并设为 Latest。
 
 后台更新读取本仓库的 `releases/latest`，不依赖固定标签。每次发布采用独立内部标签 `sr1010-max-next-构建ID-尝试次数`，保留这个标签前缀以兼容 AV5 发布保护检查。星云固件的来源以发布说明与 `build-provenance.json` 的 `official_branch` 和 `source_commit` 为准；不会逐项覆盖正在使用的旧附件。新 Latest 完整确认后清理此前由此发布器创建的旧版本；失败不清理旧版本，不改变旧附件。其他项目、历史手工版本和未完成草稿均不自动删除。旧 `publish-release.sh` 仍禁止执行。
 

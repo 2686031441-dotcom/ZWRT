@@ -10,9 +10,8 @@ export const EXCLUDED_PACKAGES = [
   'luci-app-zte-sqm', 'luci-i18n-zte-sqm-zh-cn', 'luci-proto-wireguard',
   'npu-qos', 'sqm-npu-policy', 'wireguard-tools',
 ];
-// NNP replaces split datapath modules. SR1010 Max uses DSA with built-in
-// RTL8372N tagging. Keep the target's WireGuard kernel module only.
-export const REQUIRED_PACKAGES = ['kmod-nnp', 'nnp-firmware', 'kmod-tun', 'kmod-dsa',
+// On master the SR1010 DSA switch and XMAC0 conduit come from a separate kmod.
+export const REQUIRED_PACKAGES = ['kmod-nnp', 'nnp-firmware', 'kmod-tun', 'kmod-dsa', 'kmod-zte-rtl8372n',
   'zte-core', 'kmod-wireguard', 'kmod-usb-storage', 'kmod-usb-storage-uas',
   'automount', 'block-mount', 'openssh-sftp-server', 'kmod-ip6-tunnel', ...GLOBAL_PROVIDERS];
 const LEGACY_REQUIRED = ['kmod-zte-npu', 'kmod-zte-fnoffload', 'kmod-npu-tun', 'kmod-zte-rtl8372n',

@@ -109,10 +109,10 @@ jobs:
       - name: Preserve scheduled check from the control branch
         if: github.event_name == 'schedule'
         run: cp -R .github/cloud-build "$RUNNER_TEMP/sr1010-controls"
-      - name: Sync official nnp to sr1010-nnp while retaining build controls
+      - name: Sync official master to sr1010-master while retaining build controls
         id: source
         run: bash .github/cloud-build/sync-upstream.sh
-      - name: Check frozen nnp revision against the live SR1010 release
+      - name: Check frozen master revision against the live SR1010 release
         id: dedupe
         if: github.event_name == 'schedule'
         env:

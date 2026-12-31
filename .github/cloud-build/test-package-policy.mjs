@@ -44,7 +44,7 @@ test('Every excluded package is rejected in the final image manifest', () => {
   const plan = makePlan({}), clean = manifest(plan);
   for (const p of [...EXCLUDED_PACKAGES, 'luci-i18n-zte-sqm-en'])
     assert.throws(() => verifyPackageManifest(clean + `\n${p} - 1`, plan), /Excluded package reappeared/);
-  for (const p of ['kmod-nnp', 'nnp-firmware', 'kmod-tun', 'kmod-dsa', 'zte-core',
+  for (const p of ['kmod-nnp', 'nnp-firmware', 'kmod-tun', 'kmod-dsa', 'kmod-zte-rtl8372n', 'zte-core',
     'kmod-wireguard', ...MANDATORY_PACKAGES])
     assert.throws(() => verifyPackageManifest(clean.split('\n').filter(l => !l.startsWith(p + ' ')).join('\n'), plan), /missing/);
 });

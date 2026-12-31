@@ -15,7 +15,9 @@ test('Next is the only daily build branch; a regular push is validation only', (
   assert.match(source, /schedule:\n[^\n]*\n    - cron: '0 19 \* \* \*'/);
   assert.match(source, /workflow_dispatch:\n    inputs:/);
   assert.match(source, /push:\n    branches: \[next\]/);
-  assert.doesNotMatch(source, /\bmaster\b/);
+  assert.doesNotMatch(source.split('jobs:')[0], /branches:.*master/);
+  assert.match(source, /Sync official master to sr1010-master/);
+  assert.doesNotMatch(source, /sr1010-nnp/);
   const [, jobs] = source.split('\njobs:\n');
   assert.deepEqual([...jobs.matchAll(/^  ([a-z]+):/gm)].map(m => m[1]), ['validate', 'sync', 'build']);
   assert.match(jobs, /if: github.ref == 'refs\/heads\/next'/);
@@ -43,15 +45,15 @@ git() {
     case "$*" in
       'ls-remote --symref origin HEAD') printf 'ref: refs/heads/%s\tHEAD\n%s\tHEAD\n' "$TEST_DEFAULT" "$TEST_FORK_SHA" ;;
       'config user.name github-actions[bot]'|'config user.email 41898282+github-actions[bot]@users.noreply.github.com') ;;
-      'show-ref --verify --quiet refs/remotes/origin/sr1010-nnp') return "$TEST_SNAPSHOT" ;;
-      'checkout --detach refs/remotes/origin/sr1010-nnp') ;;
+      'show-ref --verify --quiet refs/remotes/origin/sr1010-master') return "$TEST_SNAPSHOT" ;;
+      'checkout --detach refs/remotes/origin/sr1010-master') ;;
       'rev-parse HEAD') printf '%s\n' "$TEST_FORK_SHA" ;;
-      'fetch --no-tags https://github.com/fxfall/ZWRT.git refs/heads/nnp') ;;
+      'fetch --no-tags https://github.com/fxfall/ZWRT.git refs/heads/master') ;;
       'rev-parse FETCH_HEAD') printf '%s\n' "$TEST_SOURCE_SHA" ;;
       "read-tree --reset -u $TEST_SOURCE_SHA") ;;
       "restore --source=$TEST_FORK_SHA --staged --worktree -- .github/workflows .github/cloud-build") ;;
       'diff --cached --exit-code -- .github/workflows'|'diff --cached --quiet') ;;
-      'push origin HEAD:refs/heads/sr1010-nnp') return "$TEST_PUSH_STATUS" ;;
+      'push origin HEAD:refs/heads/sr1010-master') return "$TEST_PUSH_STATUS" ;;
       *) return 91 ;;
     esac
 }
@@ -85,18 +87,18 @@ test('Source sync refuses the historic branch and an unpromoted next', () => {
     ['git ls-remote --symref origin HEAD']);
 });
 
-test('Sync freezes the official nnp SHA, preserves controls, and only pushes the SR1010 snapshot', () => {
+test('Sync freezes the official master SHA, preserves controls, and only pushes the SR1010 snapshot', () => {
   const result = drySync('refs/heads/next');
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.outputs, new RegExp('source_sha=' + source + '\\nrepository_sha=' + own));
-  assert.match(result.stderr, /git fetch --no-tags https:\/\/github\.com\/fxfall\/ZWRT\.git refs\/heads\/nnp/);
+  assert.match(result.stderr, /git fetch --no-tags https:\/\/github\.com\/fxfall\/ZWRT\.git refs\/heads\/master/);
   assert.match(result.stderr, /--staged --worktree -- \.github\/workflows \.github\/cloud-build/);
   assert.deepEqual(result.stderr.split('\n').filter(x => x.startsWith('git push ')),
-    ['git push origin HEAD:refs/heads/sr1010-nnp']);
+    ['git push origin HEAD:refs/heads/sr1010-master']);
   assert.doesNotMatch(result.stderr, /git checkout --detach/);
   const repeat = drySync('refs/heads/next', 'next', '0', '0');
   assert.equal(repeat.status, 0, repeat.stderr);
-  assert.match(repeat.stderr, /git checkout --detach refs\/remotes\/origin\/sr1010-nnp/);
+  assert.match(repeat.stderr, /git checkout --detach refs\/remotes\/origin\/sr1010-master/);
   assert.doesNotMatch(repeat.stderr, /git push origin HEAD:refs\/heads\/next/);
   const rejected = drySync('refs/heads/next', 'next', '17');
   assert.equal(rejected.status, 17);
@@ -107,7 +109,7 @@ test('AV5 workflow edits on next cannot block an existing SR1010 snapshot or cha
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sr1010-sync-'));
   try {
     const result = spawnSync('bash', ['-eu', '-c', String.raw`
-      git init -q -b nnp official
+      git init -q -b master official
       git init -q -b next controls
       git init -q --bare -b next fork.git
       cd official
@@ -126,21 +128,21 @@ test('AV5 workflow edits on next cannot block an existing SR1010 snapshot or cha
       git config "url.$ROOT/official.insteadOf" https://github.com/fxfall/ZWRT.git
       git push -q origin HEAD:next
       bash "$1"
-      snapshot=$(git rev-parse origin/sr1010-nnp)
+      snapshot=$(git rev-parse origin/sr1010-master)
       git checkout -q next
       echo changed > .github/workflows/build-g7615av5-lite.yml
       git commit -qam av5
       git push -q origin HEAD:next
       next=$(git rev-parse HEAD)
       bash "$1"
-      test "$(git rev-parse origin/sr1010-nnp)" = "$snapshot"
+      test "$(git rev-parse origin/sr1010-master)" = "$snapshot"
       git checkout -q next
       echo v2 > ../official/source
       git -C ../official commit -qam v2
       bash "$1"
-      test "$(git show origin/sr1010-nnp:source)" = v2
-      test "$(git rev-parse origin/sr1010-nnp^)" = "$snapshot"
-      git diff --exit-code "$snapshot" origin/sr1010-nnp -- .github/workflows .github/cloud-build
+      test "$(git show origin/sr1010-master:source)" = v2
+      test "$(git rev-parse origin/sr1010-master^)" = "$snapshot"
+      git diff --exit-code "$snapshot" origin/sr1010-master -- .github/workflows .github/cloud-build
       test "$(git rev-parse origin/next)" = "$next"
       test "$(git show origin/next:.github/workflows/build-g7615av5-lite.yml)" = changed
       tail -2 "$GITHUB_OUTPUT" | grep -Fx "source_sha=$(git -C ../official rev-parse HEAD)"

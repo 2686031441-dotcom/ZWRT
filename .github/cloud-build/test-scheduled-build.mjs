@@ -9,7 +9,7 @@ const repo='owner/ZWRT', source='a'.repeat(40), revision='r0+39248-aaaaaaaaaa';
 function fixture(){
   const image='zwrt-zte-zx279133-zte_zxslc-sr1010-max-'+revision+'.bin';
   const sha256='b'.repeat(64), bytes=16783648;
-  const manifest=JSON.stringify({repository:repo,branch:'nnp',revision,source_commit:source,image,sha256,bytes},null,2)+'\n';
+  const manifest=JSON.stringify({repository:repo,branch:'master',revision,source_commit:source,image,sha256,bytes},null,2)+'\n';
   const release={tag_name:'sr1010-max-next-123-1',body:OWNER_MARKER,published_at:'today',assets:[
     {name:image,size:bytes,digest:'sha256:'+sha256,state:'uploaded'},
     {name:'update-manifest.json',size:Buffer.byteLength(manifest),state:'uploaded',
