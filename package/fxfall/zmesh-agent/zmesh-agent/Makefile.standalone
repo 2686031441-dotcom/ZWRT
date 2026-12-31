@@ -7,7 +7,10 @@
 #   ZMESH_MOD_QWRT=0           — build pure 0-preset-backend base
 #   ZMESH_NO_WSC=1             — strip WSC M1-M2 DH-1536/AES-CBC
 
-CC                  ?= clang
+# GNU make supplies CC=cc even when the caller did not select a compiler.
+ifneq ($(filter default undefined,$(origin CC)),)
+  CC                := clang
+endif
 ifdef ZMESH_MOD_QWRT_QCOM
   ZMESH_MOD_QWRT    ?= $(ZMESH_MOD_QWRT_QCOM)
 else
@@ -26,7 +29,8 @@ endif
 SAN_FLAGS           := -fsanitize=address,undefined
 BUILD_DIR           ?= /tmp/zmesh-agent-build
 
-CROSS_PREFIX        ?= /Volumes/Repositories/zte/sr1010-build/immortalwrt-dev/staging_dir/toolchain-aarch64_cortex-a53_gcc-14.3.0_musl/bin/aarch64-openwrt-linux-musl-
+STAGING_DIR         ?=
+CROSS_PREFIX        ?= aarch64-openwrt-linux-musl-
 TARGET_CC           := $(CROSS_PREFIX)gcc
 TARGET_STRIP        := $(CROSS_PREFIX)strip
 TARGET_SIZE         := $(CROSS_PREFIX)size
@@ -148,26 +152,26 @@ cross-aarch64:
 	@mkdir -p $(BUILD_DIR)/aarch64/su_full $(BUILD_DIR)/aarch64/su_nowsc $(BUILD_DIR)/aarch64/su_zwrt
 	@for f in $(QWRT_SRCS) src/backends/backend_miwifi.c src/agent/zmesh_agent_main.c; do \
 		b=$$(basename "$$f" .c); \
-		STAGING_DIR=/Volumes/Repositories/zte/sr1010-build/immortalwrt-dev/staging_dir \
+		STAGING_DIR="$(STAGING_DIR)" \
 			$(TARGET_CC) $(TARGET_CFLAGS) -DZMESH_AGENT_MOD_QWRT -DZMESH_AGENT_MOD_MIWIFI \
 			-c "$$f" -o "$(BUILD_DIR)/aarch64/su_full/$${b}.o" || exit 1; \
-		STAGING_DIR=/Volumes/Repositories/zte/sr1010-build/immortalwrt-dev/staging_dir \
+		STAGING_DIR="$(STAGING_DIR)" \
 			$(TARGET_CC) $(TARGET_CFLAGS) -DZMESH_AGENT_MOD_QWRT -DZMESH_AGENT_MOD_MIWIFI -DZMESH_NO_WSC \
 			-c "$$f" -o "$(BUILD_DIR)/aarch64/su_nowsc/$${b}.o" || exit 1; \
 	done
 	@for f in src/backends/backend_zwrt.c $(BH_SRCS); do \
 		b=$$(basename "$$f" .c); \
-		STAGING_DIR=/Volumes/Repositories/zte/sr1010-build/immortalwrt-dev/staging_dir \
+		STAGING_DIR="$(STAGING_DIR)" \
 			$(TARGET_CC) $(TARGET_CFLAGS) -DZMESH_AGENT_MOD_ZWRT \
 			-c "$$f" -o "$(BUILD_DIR)/aarch64/su_zwrt/$${b}.o" || exit 1; \
 	done
-	STAGING_DIR=/Volumes/Repositories/zte/sr1010-build/immortalwrt-dev/staging_dir \
+	STAGING_DIR="$(STAGING_DIR)" \
 		$(TARGET_CC) $(TARGET_CFLAGS) $(BUILD_DIR)/aarch64/su_full/*.o \
 		-o $(BUILD_DIR)/aarch64/zmesh-agent.unstripped
 	cp $(BUILD_DIR)/aarch64/zmesh-agent.unstripped $(BUILD_DIR)/aarch64/zmesh-agent
 	$(TARGET_STRIP) --strip-all $(BUILD_DIR)/aarch64/zmesh-agent
 	gzip -9 -c $(BUILD_DIR)/aarch64/zmesh-agent > $(BUILD_DIR)/aarch64/zmesh-agent.gz
-	STAGING_DIR=/Volumes/Repositories/zte/sr1010-build/immortalwrt-dev/staging_dir \
+	STAGING_DIR="$(STAGING_DIR)" \
 		$(TARGET_CC) $(TARGET_CFLAGS) $(BUILD_DIR)/aarch64/su_nowsc/*.o \
 		-o $(BUILD_DIR)/aarch64/zmesh-agent-nowsc.unstripped
 	cp $(BUILD_DIR)/aarch64/zmesh-agent-nowsc.unstripped $(BUILD_DIR)/aarch64/zmesh-agent-nowsc

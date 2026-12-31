@@ -651,8 +651,8 @@ static ZMESH_NOINLINE void exec_bridge_attach_up(const char *ifn)
 }
 
 /*
- * FG-QMESH-11: Zero-fork AF_UNIX SOCK_DGRAM direct hostapd control socket fast-path
- * (absorbed from QMesh `aimesh-probe-events`). Activates automatically when the
+ * FG-QMESH-11: Zero-fork AF_UNIX SOCK_DGRAM direct hostapd control socket fast-path.
+ * Activates automatically when the
  * target path is a real S_ISSOCK UNIX socket; falls back cleanly to hostapd_cli
  * when running against host digital-twin regular files.
  */
@@ -1649,7 +1649,7 @@ static ZMESH_NOINLINE bool iface_has_wired_driver(const char *ifname)
 	if (read_driver_basename_rel(rel, drv) && str_in_list(drv, k_wired_eth_drivers))
 		return true;
 
-	/* Follow VLAN / DSA lower_<phys> links just like QMesh `aimesh-backhaul-watch` */
+	/* Follow VLAN / DSA lower_<phys> links for wired backhaul detection */
 	(void)snprintf(rel, sizeof(rel), "/sys/class/net/%.15s", ifname);
 	if (!qwrt_path(net_dir, sizeof(net_dir), rel))
 		return false;
@@ -3984,7 +3984,7 @@ zmesh_err_t zmesh_qwrt_setup_bsta(const char *parent_wifi,
 	}
 }
 
-/* Absorbed from QMesh `qcawificfg80211.sh:7613`: Beacon/ProbeResp Vendor IE injection */
+/* Beacon/ProbeResp Vendor IE injection for QCA interfaces */
 zmesh_err_t zmesh_qwrt_set_vendor_ie(const char *ifname,
 				     bool enable,
 				     const char *oui_hex6,

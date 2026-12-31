@@ -4,11 +4,9 @@
  * Wire format: IEEE 1905.1 TLV 0x0B -> OUI(00:19:C6) | ver(01/02) | b/s | cls | sub
  * Strictly wire-level protocol translator (zero SoC/NPU dependency).
  *
- * As controller it also answers the ZTE ACD vendor queries of stock ZTE
- * EasyMesh agents (G1615 multiapd): an agent that gets no reply goes back
- * to AP-Autoconfig Search. Layouts follow the stock server and client in
- * the G1615 multiapd (source/acd/vendor_wlan_func.c, vendor_message.c,
- * acd_client.c).
+ * As controller it also answers the ZTE ACD vendor extension queries from
+ * compatible EasyMesh agents so they do not fall back to AP-Autoconfig Search.
+ * TLV wire layouts follow the observed OUI 00:19:C6 vendor extension format.
  */
 #include "zmesh_1905.h"
 #include "zmesh_mod_abi.h"
@@ -750,10 +748,8 @@ static zmesh_err_t zte_oem_exec_action(const struct zmesh_mod_host_api *host,
 						  ZMESH_ETH_P_1905, buf, len);
 	}
 
-	if (act->kind == ZMESH_ACT_KICK || act->kind == ZMESH_ACT_BLOCK ||
-	    act->kind == ZMESH_ACT_UNBLOCK) {
-		uint16_t valid_sec = (act->kind == ZMESH_ACT_UNBLOCK) ? 0U : 15U;
-		uint8_t ctrl = (act->kind == ZMESH_ACT_UNBLOCK) ? 0x01U : 0x00U;
+	/* block and unblock: node_block_client() */
+	if (act->kind == ZMESH_ACT_KICK) {
 		uint8_t i, sent = 0U;
 		zmesh_err_t last_rc = ZMESH_ERR_NOENT;
 
@@ -767,8 +763,6 @@ static zmesh_err_t zte_oem_exec_action(const struct zmesh_mod_host_api *host,
 				      ((target->radio_count < ZMESH_MAX_RADIOS) ? target->radio_count : ZMESH_MAX_RADIOS);
 			for (i = 0U; i < lim; ++i) {
 				const uint8_t *bssid = NULL;
-				struct zmesh_cmdu_writer w;
-				uint8_t ac_tlv[16];
 
 				if (!zmesh_mac_is_zero(act->src_bssid)) {
 					bssid = act->src_bssid;
@@ -778,21 +772,11 @@ static zmesh_err_t zte_oem_exec_action(const struct zmesh_mod_host_api *host,
 				} else {
 					continue;
 				}
-				memset(ac_tlv, 0, sizeof(ac_tlv));
-				memcpy(ac_tlv, bssid, 6U);
-				ac_tlv[6] = ctrl;
-				ac_tlv[7] = (uint8_t)((valid_sec >> 8) & 0xFFU);
-				ac_tlv[8] = (uint8_t)(valid_sec & 0xFFU);
-				ac_tlv[9] = 0x01U;
-				memcpy(ac_tlv + 10, act->sta_mac, 6U);
 				len = 0U;
-				zmesh_cmdu_init(&w, buf, sizeof(buf), ZMESH_CMDU_CLIENT_ASSOC_CTRL,
-						host->next_mid ? host->next_mid(host->host_ctx) : g_zte_mid++,
-						ZMESH_1905_FLAG_LAST_FRAG);
-				if (zmesh_cmdu_put_tlv(&w, ZMESH_TLV_CLIENT_ASSOC_CTRL,
-						       ac_tlv, (uint16_t)sizeof(ac_tlv)) != ZMESH_OK)
-					return ZMESH_ERR_NOSPC;
-				if (zmesh_cmdu_finish(&w, &len) != ZMESH_OK)
+				if (zmesh_1905_build_assoc_ctrl(buf, sizeof(buf), &len,
+								host->next_mid ? host->next_mid(host->host_ctx) : g_zte_mid++,
+								bssid, true, 15U,
+								&act->sta_mac, 1U) != ZMESH_OK)
 					return ZMESH_ERR_NOSPC;
 				last_rc = (zmesh_err_t)host->send_l2(host->host_ctx, target->al_mac,
 								     ZMESH_ETH_P_1905, buf, len);

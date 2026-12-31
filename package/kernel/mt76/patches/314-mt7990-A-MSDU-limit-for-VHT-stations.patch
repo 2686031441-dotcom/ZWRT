@@ -8,11 +8,9 @@ stock driver of the G100P stays at 7991 bytes for VHT stations up to 80 MHz.
  mt7996/mcu.c | 13 +++++++++++++
  1 file changed, 13 insertions(+)
 
-diff --git a/mt7996/mcu.c b/mt7996/mcu.c
-index e9514d2..58d17b8 100644
 --- a/mt7996/mcu.c
 +++ b/mt7996/mcu.c
-@@ -1938,6 +1938,19 @@ mt7996_mcu_sta_amsdu_tlv(struct mt7996_dev *dev, struct sk_buff *skb,
+@@ -3339,6 +3339,19 @@ mt7996_mcu_sta_amsdu_tlv(struct mt7996_d
  
  	switch (link_sta->agg.max_amsdu_len) {
  	case IEEE80211_MAX_MPDU_LEN_VHT_11454:

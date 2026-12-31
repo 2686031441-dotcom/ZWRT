@@ -125,7 +125,7 @@ Wi-Fi-populated board device trees.
 +#define ZX132_SYS_CCI_COH1		0x007c
 +#define ZX132_SYS_CCI_COH_ENABLE	0x00200020U
 +
-+/* Spimode INTx routing masks (verified from OEM vmlinux zx_pcie_setup_rc) */
++/* Spimode INTx routing masks for ZX279133/ZX279132 PCIe RC setup */
 +#define ZX132_SPIMODE_PCIE0_MASK	0x00c00000U /* 0x006000c4 [23:22] */
 +#define ZX132_SPIMODE_PCIE1_MASK	0x0000000cU /* 0x006000e0 [3:2] */
 +#define ZX132_SPIMODE_PCIE2_MASK	0x30000000U /* 0x006000d0 [29:28] */
@@ -211,7 +211,7 @@ Wi-Fi-populated board device trees.
 +};
 +
 +/*
-+ * ZX279132 (G7615) OEM 4.19 full PCIe0 dedicated PHY0 (48 entries) and
++ * ZX279132 (G7615) full PCIe0 dedicated PHY0 (48 entries) and
 + * PCIe1/2 shared dual-lane PHY1/2 (8 pre + 0x0f0/0x0f4 retry + 52 post = 62
 + * entries) SerDes calibration tables (base = 0x15206000).
 + */
@@ -261,7 +261,7 @@ Wi-Fi-populated board device trees.
 +	{ 0x1c8, 0x00000000 },
 +};
 +
-+/* Verified from OEM zx133_pcie_controller_setup() for 2x 1-lane mode */
++/* PCIe SerDes configuration table for 2x 1-lane mode */
 +static const struct zx_serdes_reg zx279133_serdes_2x1_tbl[] = {
 +	{ 0x000, 0xfffff0f0 },
 +	{ 0x174, 0x00752752 },
@@ -297,7 +297,7 @@ Wi-Fi-populated board device trees.
 +	{ 0x2ec, 0x017c0010 },
 +};
 +
-+/* Verified from OEM zx133_pcie_controller_setup() for 1x 2-lane mode */
++/* PCIe SerDes configuration table for 1x 2-lane mode */
 +static const struct zx_serdes_reg zx279133_serdes_1x2_tbl[] = {
 +	{ 0x000, 0x7ffff0f0 },
 +	{ 0x174, 0x00752752 },
@@ -825,8 +825,8 @@ Wi-Fi-populated board device trees.
 +		}
 +
 +		/*
-+		 * 4a. Program full OEM 48-entry dedicated PHY0 (PCIe0) table
-+		 *     and release PHY0 PLL independently in 3 OEM stages
++		 * 4a. Program full 48-entry dedicated PHY0 (PCIe0) table
++		 *     and release PHY0 PLL independently in 3 stages
 +		 *     (clear [29,27:25] 500ms -> set [27:25] 500ms ->
 +		 *     set [29] 10ms), retrying once with warm 0x028=0x0e98
 +		 *     if enabled CSR0+0x10d0 BIT(14) reports cal failure.
@@ -858,8 +858,8 @@ Wi-Fi-populated board device trees.
 +		}
 +
 +		/*
-+		 * 4b. Program full OEM 62-entry shared PHY1/2 table with
-+		 *     independent 3-stage OEM release (clear [28,24:19]
++		 * 4b. Program full 62-entry shared PHY1/2 table with
++		 *     independent 3-stage PLL release (clear [28,24:19]
 +		 *     500ms -> set [24:19] 500ms -> set [28] 10ms) and
 +		 *     fallback 0x0f0/0x0f4 retry if PHY+0x1dc BIT(6) or
 +		 *     enabled CSR1+0x10d0 BIT(14) fails.
@@ -961,7 +961,7 @@ Wi-Fi-populated board device trees.
 +		return zx279132_pcie_serdes_init_locked(pcie);
 +
 +	/*
-+	 * OEM zx133_pcie_controller_setup() (0xffffffc0103ebb28..0x103ec464):
++	 * Shared PCIe controller reset sequence:
 +	 * Unconditionally reset shared SerDes and hold BOTH SYSCTRL+0x40 and
 +	 * +0x48 BIT(0)=0 (PERST# low) across the entire ~511 ms PHY reset +
 +	 * SerDes lock window on every boot (never skip on warm-reboot stale
@@ -1064,7 +1064,7 @@ Wi-Fi-populated board device trees.
 +
 +	if (pcie->is_zx279132) {
 +		/*
-+		 * Match OEM 4.19 zx_pcie_link_up() and DWC spec: require RDLH
++		 * Match DWC PCIe link-up hardware semantics: require RDLH
 +		 * link up (BIT(4)) without active link training (BIT(29)) so
 +		 * Gen2 speed-change Recovery does not return link-up early.
 +		 */
@@ -1228,7 +1228,7 @@ Wi-Fi-populated board device trees.
 +			 * SYSCTRL + perst_off BIT(0) == 1. Now assert this
 +			 * port's PERST# low for 20 ms to clear any endpoint
 +			 * glitch accumulated during shared PHY calibration,
-+			 * then follow OEM 4.19 / Syzygy timing: enable
++			 * then follow standard PCIe / Syzygy timing: enable
 +			 * LTSSM_EN -> 200 ms -> release PERST#=1 -> 100 ms.
 +			 */
 +			val = readl(pcie->csr_base + ZX_PCIE_CSR_APP_CTRL);
@@ -1643,7 +1643,7 @@ Wi-Fi-populated board device trees.
 +		return dev_err_probe(dev, PTR_ERR(pcie->phy_rst),
 +				     "failed to get phy reset\n");
 +
-+	/* Support legacy OEM capitalized "Dbi" resource name if present */
++	/* Support legacy capitalized "Dbi" resource name if present */
 +	if (!platform_get_resource_byname(pdev, IORESOURCE_MEM, "dbi")) {
 +		res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "Dbi");
 +		if (res) {

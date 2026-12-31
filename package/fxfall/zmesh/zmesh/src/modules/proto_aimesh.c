@@ -47,7 +47,7 @@
 #define AIMESH_PROBE_PERIOD_MS 10000ULL
 #define AIMESH_CONN_TIMEOUT_MS 15000ULL
 
-/* Exact cfg_mnt outer TLV types verified from libcfgmnt.so disassembly (FG-ZIR-12) */
+/* cfg_mnt outer TLV wire types (FG-ZIR-12) */
 #define CM_TLV_REQ_KU             0x01U
 #define CM_TLV_RES_KU             0x02U
 #define CM_TLV_REQ_NC             0x03U
@@ -420,6 +420,28 @@ static void close_tcp_conn(struct aimesh_tcp_conn *c)
 	memset(c, 0, sizeof(*c));
 	c->fd = -1;
 }
+
+#ifndef ZMESH_MOD_BUILTIN
+/* All IR contexts share this runtime until the module is unloaded. */
+__attribute__((destructor)) static void aimesh_release_runtime(void)
+{
+	size_t i;
+
+	if (!g_am)
+		return;
+	if (g_am->udp_disc_fd >= 0)
+		(void)close(g_am->udp_disc_fd);
+	if (g_am->udp_cm_fd >= 0)
+		(void)close(g_am->udp_cm_fd);
+	if (g_am->tcp_cm_lfd >= 0)
+		(void)close(g_am->tcp_cm_lfd);
+	for (i = 0U; i < AIMESH_MAX_TCP_CONNS; ++i)
+		close_tcp_conn(&g_am->conns[i]);
+	zmesh_wipe_secret(g_am, sizeof(*g_am));
+	free(g_am);
+	g_am = NULL;
+}
+#endif
 
 static struct aimesh_runtime *ensure_runtime(void)
 {

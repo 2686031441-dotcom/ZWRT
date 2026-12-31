@@ -38,6 +38,8 @@ define Device/skyworth_sk-d849n-cm
 	wireless-regdb \
 	kmod-mt7915e \
 	kmod-mt7916-firmware \
+	kmod-zte-nnp-wed \
+	zte-nnp-wed-diag \
 	zte-wlan-caldata \
 	kmod-nft-tproxy \
 	kmod-nft-socket \

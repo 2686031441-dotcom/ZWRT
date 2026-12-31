@@ -159,6 +159,17 @@ void zmeshd_datapath_close(struct zmeshd_datapath *dp)
 	}
 }
 
+bool zmeshd_datapath_is_wds_if(const char *ifname)
+{
+	if (!ifname || !ifname[0])
+		return false;
+	return strstr(ifname, ".sta") != NULL ||
+	       strncasecmp(ifname, "wds", 3U) == 0 ||
+	       strstr(ifname, "-wds") != NULL ||
+	       strstr(ifname, "_wds") != NULL ||
+	       strncasecmp(ifname, "apcli", 5U) == 0;
+}
+
 bool zmeshd_datapath_is_pure_local_ap_if(const char *ifname)
 {
 	if (!ifname || !ifname[0])
@@ -424,7 +435,9 @@ static void invoke_npu_roam_flush(struct zmeshd_datapath *dp,
 
 #ifdef __linux__
 	if (dp->npu_fd < 0 && !dp->npu_probed_absent) {
-		dp->npu_fd = open(ZMESH_NPU_DEV_PATH, O_RDWR | O_CLOEXEC);
+		dp->npu_fd = open("/dev/nnp", O_RDWR | O_CLOEXEC);
+		if (dp->npu_fd < 0)
+			dp->npu_fd = open(ZMESH_NPU_DEV_PATH, O_RDWR | O_CLOEXEC);
 		if (dp->npu_fd < 0 && (errno == ENOENT || errno == ENODEV || errno == ENXIO))
 			dp->npu_probed_absent = true;
 	}

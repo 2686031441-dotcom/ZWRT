@@ -3,9 +3,8 @@
  * test_zte_oem_acd.c — ZTE ACD vendor query responder (proto_zte_oem.c)
  *
  * Drives the module through its descriptor with a capturing host. Reply
- * layouts are the stock G1615 multiapd server ones (acdsGetBandConf,
- * acdsGetSSIDConf, acdsGetAclConf); queries are what its client builds
- * (acdcBuildFreqBandQry, acdcGetSSIDConf, acdcGetAclConf).
+ * and query wire layouts follow the OUI 00:19:C6 ACD vendor extension
+ * format (band config, SSID config, ACL config).
  */
 #include "zmesh_1905.h"
 #include "zmeshd_ir.h"

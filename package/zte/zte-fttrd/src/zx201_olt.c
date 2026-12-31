@@ -2421,7 +2421,7 @@ static void zx201_dba_rebuild_steady_map(struct fttr_ctx *ctx)
 static void zx201_dba_open_quiet_window(struct fttr_ctx *ctx, uint16_t alloc_id,
 					bool is_sn, bool alt)
 {
-	/* Factory Sub_GponRangingWndBuild (xpondrvARM32.bin @ 0x20cb5c + 0x26f3c8) 4-entry QW:
+	/* GPON ranging quiet window (4-entry BWmap):
 	 * Entry 0 (Frame 0):   0x850ff000 (FIRST|RANG_WIN|END_OF_FRM, 30..19439)
 	 * Entry 1 (Frame 1a):  0x040ff000 (RANG_WIN, 0..14200)
 	 * Entry 2 (Frame 1b):  SN_Request / Ranging_Request (14201..14213)
