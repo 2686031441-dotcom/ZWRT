@@ -1,7 +1,7 @@
 # G7615AV5 Lite channel
 
-This extends the existing `2686031441-dotcom/ZWRT` repository. Both boards use
-official `fxfall/ZWRT` `nnp`, with separate device configurations, builds,
+This extends the existing `2686031441-dotcom/ZWRT` repository. AV5 uses
+official `fxfall/ZWRT` `master`, with separate device configurations, builds,
 release ownership and update checks. All existing SR1010 Max files are preserved.
 
 ## Current state: daily builds enabled
@@ -9,7 +9,7 @@ release ownership and update checks. All existing SR1010 Max files are preserved
 `profile.json` has `schedule_enabled: true`. AV5 builds are scheduled for
 05:00 Asia/Shanghai (`0 21 * * *` UTC). GitHub may start scheduled runs later
 than the requested time. Each scheduled run validates the controls, freezes the
-latest official `nnp` commit and checks the live AV5 channel before compiling.
+latest official `master` commit and checks the live AV5 channel before compiling.
 A matching full source SHA, configuration revision and firmware digest skip
 the build when the promoted release still has the matching firmware asset.
 Cache and job settings do not change firmware identity. A skipped build has
@@ -26,7 +26,7 @@ publication workflow and global GitHub Latest are unchanged.
 
 ## NNP source and existing clients
 
-Configuration revision 4 uses the upstream NNP test branch for both manual and
+Configuration revision 5 uses upstream `master` with NNP for both manual and
 scheduled runs. Run the workflow from the fork's `next` control branch. The
 existing channel URL, model keyword and release prefix remain stable so older
 AV5 clients can discover the new firmware. The release description and build
@@ -88,7 +88,7 @@ dropping required packages.
 
 ## Source and version
 
-At each enabled AV5 build, freeze the then-current official `nnp` SHA, check out
+At each enabled AV5 build, freeze the then-current official `master` SHA, check out
 that exact source with full history and use the official pinned feeds. Do not push
 the source back into the shared fork's `next` branch. Thus an AV5 run cannot race
 Star's existing synchronization step. Different build times can use different

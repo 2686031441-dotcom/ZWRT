@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       confirm_build:
-        description: 'Authorize AV5 Lite compilation from fxfall/ZWRT nnp'
+        description: 'Authorize AV5 Lite compilation from fxfall/ZWRT master'
         type: boolean
         required: true
         default: false
@@ -66,7 +66,7 @@ jobs:
         run: node .github/cloud-build/av5/build-config.mjs gate
 
   freeze:
-    name: Freeze latest official nnp without pushing the shared branch
+    name: Freeze latest official master without pushing the shared branch
     needs: check
     if: needs.check.outputs.allowed == 'true'
     runs-on: ubuntu-22.04
@@ -75,10 +75,10 @@ jobs:
       source_sha: ${{ steps.source.outputs.source_sha }}
       duplicate: ${{ steps.dedupe.outputs.duplicate }}
     steps:
-      - name: Read the current official nnp commit
+      - name: Read the current official master commit
         id: source
         run: |
-          source_sha=$(git ls-remote https://github.com/fxfall/ZWRT.git refs/heads/nnp | awk '{print $1}')
+          source_sha=$(git ls-remote https://github.com/fxfall/ZWRT.git refs/heads/master | awk '{print $1}')
           [[ "$source_sha" =~ ^[0-9a-f]{40}$ ]]
           printf 'source_sha=%s\n' "$source_sha" >> "$GITHUB_OUTPUT"
 

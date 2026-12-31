@@ -268,7 +268,7 @@ async function main(phase) {
     '-czf', 'g7615av5-lite-build-record.tar.gz', '-C', 'build-record', '.']);
   const candidate = {
     tag: 'g7615av5-lite-next-' + run.id + '-' + run.run_attempt, target: run.head_sha,
-    title: 'G7615AV5 Lite (NNP) + online update · ' + update.revision,
+    title: 'G7615AV5 Lite (master / NNP) + online update · ' + update.revision,
     body: OWNER_MARKER + '\n# G7615AV5 Lite\n\nOfficial fxfall/ZWRT ' + provenance.official_branch + ': ' + provenance.source_commit +
       '\nConfig revision: ' + plan.config_revision + '\nImage: ' + update.image + '\nSHA256: ' + update.sha256 +
       '\nSelected additions: ' + plan.packages.join(', ') +

@@ -95,7 +95,7 @@ function bool(value, fallback = false) {
 }
 export function makePlan(inputs = {}, profile = PROFILE) {
   check(profile.id === 'g7615av5-lite' && profile.device === DEVICE && profile.compatible === 'zte,g7615av5', 'Wrong AV5 profile.');
-  check(profile.upstream_repository === 'fxfall/ZWRT' && profile.upstream_branch === 'nnp', 'Wrong AV5 upstream branch.');
+  check(profile.upstream_repository === 'fxfall/ZWRT' && profile.upstream_branch === 'master', 'Wrong AV5 upstream branch.');
   check(Number.isSafeInteger(profile.config_revision) && profile.config_revision > 0, 'Invalid config revision.');
   check(profile.device_match === 'g7615av5-lite-next', 'Wrong AV5 updater model keyword.');
   const packages = [...new Set(profile.packages)].sort();

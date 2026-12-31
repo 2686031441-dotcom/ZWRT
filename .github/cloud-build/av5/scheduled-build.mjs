@@ -26,7 +26,7 @@ async function main() {
   const { GITHUB_EVENT_NAME, GITHUB_REPOSITORY, GITHUB_OUTPUT, GITHUB_STEP_SUMMARY, GH_TOKEN, SOURCE_SHA } = process.env;
   if (GITHUB_EVENT_NAME !== 'schedule' || !GH_TOKEN) throw Error('Expected scheduled AV5 check with read access');
   const duplicate = await alreadyPublished(new Github(GITHUB_REPOSITORY, GH_TOKEN), SOURCE_SHA);
-  const note = 'AV5 nnp ' + SOURCE_SHA + (duplicate
+  const note = 'AV5 ' + PROFILE.upstream_branch + ' ' + SOURCE_SHA + (duplicate
     ? ' is already published with this firmware configuration. Skipping compilation.'
     : ' needs a build. Continuing with the frozen source.');
   fs.appendFileSync(GITHUB_OUTPUT, 'duplicate=' + duplicate + '\n');

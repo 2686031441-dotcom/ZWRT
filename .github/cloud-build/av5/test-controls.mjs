@@ -32,13 +32,13 @@ test('AV5 has its own Lite profile with the updater and required hardware driver
 });
 
 test('installed and metadata revisions preserve source count and an explicit configuration revision', () => {
-  assert.equal(revisionForProfile('r0+39000-' + source.slice(0, 10), source), 'r39000+4-' + source.slice(0, 10));
+  assert.equal(revisionForProfile('r0+39000-' + source.slice(0, 10), source), 'r39000+5-' + source.slice(0, 10));
   assert.equal(revisionForProfile('r38900+100-' + source.slice(0, 10), source, 2), 'r39000+2-' + source.slice(0, 10));
   assert.throws(() => revisionForProfile('r0-' + source.slice(0, 10), source), /Invalid revision/);
   assert.throws(() => revisionForProfile('r39000-fffffff', source), /Wrong source/);
   const shell = fs.readFileSync(new URL('./build.sh', import.meta.url), 'utf8');
   assert.match(shell, /make -j"\$jobs" V=s REVISION="\$revision"/);
-  assert.match(seedConfig(plan()), /CONFIG_VERSION_CODE="r39000\+4-/);
+  assert.match(seedConfig(plan()), /CONFIG_VERSION_CODE="r39000\+5-/);
 });
 
 test('version configuration retains IMAGEOPT and stable filenames after defconfig', () => {
@@ -147,9 +147,10 @@ test('workflow controls preserve separate times, explicit build authorization an
   assert.match(build, /cron: '0 21 \* \* \*'/);
   assert.match(build, /confirm_build:[\s\S]*?default: false/);
   assert.match(build, /if: needs.check.outputs.allowed == 'true'/);
-  assert.match(build, /git ls-remote https:\/\/github.com\/fxfall\/ZWRT.git refs\/heads\/nnp/);
-  assert.equal(PROFILE.upstream_branch, 'nnp');
-  assert.throws(() => makePlan({}, { ...PROFILE, upstream_branch: 'next' }), /upstream branch/);
+  assert.match(build, /git ls-remote https:\/\/github.com\/fxfall\/ZWRT.git refs\/heads\/master/);
+  assert.equal(PROFILE.upstream_branch, 'master');
+  for (const retired of ['nnp', 'next'])
+    assert.throws(() => makePlan({}, { ...PROFILE, upstream_branch: retired }), /upstream branch/);
   assert.ok(!build.includes('sync-upstream.sh'));
   assert.ok(!/^  push:/m.test(build)); assert.ok(!/^  push:/m.test(publish));
   assert.match(publish, /candidate_available == 'true'/);

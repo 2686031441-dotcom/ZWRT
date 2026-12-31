@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       run_id:
-        description: 'Successful AV5 nnp build run ID from the next control branch'
+        description: 'Successful AV5 master build run ID from the next control branch'
         type: string
         required: true
 
