@@ -137,8 +137,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
-          sparse-checkout: .github/cloud-build
+          sparse-checkout: |
+            .github/cloud-build
+            package/firmware/zte/flies
           persist-credentials: false
+      - name: Verify SR1010 Max boot slot inputs from the same control revision
+        run: bash .github/cloud-build/sr1010-inputs.sh
       - name: Save selected options
         id: plan
         run: node .github/cloud-build/build-config.mjs plan

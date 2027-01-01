@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url';
 const COMPATIBLE = 'zte,zx279133-sr1010-max';
 const BOARD = 'zte_zx279133-sr1010-max';
 const PROFILE = 'zte_zxslc-sr1010-max';
-export const KERNEL_LIMIT = 0xe80000; // 14.5 MiB after the protected Stage-2 region
+export const KERNEL_LIMIT = 0x1000000; // Stage-2, kernel, Stage-1 version block and spare blocks
 const UBI_LIMIT = 106 * 1024 ** 2;
 const fail = (ok, reason) => { if (!ok) throw new Error(reason); };
 const align4 = n => Math.ceil(n / 4) * 4;
@@ -120,10 +120,9 @@ export function verifyDeviceTree(bytes) {
     const number = (start, cells) => { let n = 0n; for (let i = 0; i < cells; i++) n = (n << 32n) | BigInt(reg.readUInt32BE((start + i) * 4)); return Number(n); };
     fail(!partitions[label], 'Duplicate flash partition label.');
     partitions[label] = { offset: number(0, addressCells), size: number(addressCells, sizeCells) };
-    if (label === 'stage2') fail(props.has('read-only'), 'Stage-2 must be read-only.');
+    fail(label !== 'stage2', 'Split Stage-2/raw FIT layout cannot cold boot SR1010 Max.');
   }
-  fail(partitions.stage2?.offset === 0x600000 && partitions.stage2?.size === 0x180000, 'Unexpected Stage-2 partition.');
-  fail(partitions.kernel?.offset === 0x780000 && partitions.kernel?.size === KERNEL_LIMIT, 'Device tree kernel partition differs from the SR1010 Max layout.');
+  fail(partitions.kernel?.offset === 0x600000 && partitions.kernel?.size === KERNEL_LIMIT, 'Device tree kernel partition differs from the SR1010 Max layout.');
   fail(partitions.ubi?.offset === 0x1600000 && partitions.ubi?.size === UBI_LIMIT, 'Device tree UBI partition differs from the SR1010 Max layout.');
   return { compatible, partitions, model: strings(nodes.get('/').get('model'))[0] };
 }
@@ -172,10 +171,32 @@ export function verifyFit(bytes) {
   return { default_configuration: defaultConfig, images, device_tree: deviceTree };
 }
 
-export function verifyStandardKernel(bytes) {
-  fail(bytes.length >= 40 && bytes.length <= KERNEL_LIMIT, 'Invalid SR1010 Max kernel size.');
-  fail(bytes.readUInt32BE(0) === 0xd00dfeed, 'SR1010 Max requires a raw FIT kernel.');
-  return { format: 'raw-fit', requires_zwrt_uboot: true, fit: verifyFit(bytes) };
+export function verifyZteKernel(bytes) {
+  fail(bytes.length > 0x214 + 0x180000 && bytes.length <= KERNEL_LIMIT, 'Invalid SR1010 Max kernel-slot size.');
+  fail(bytes.subarray(0, 16).equals(Buffer.from('999999994444444455555555aaaaaaaa', 'hex')), 'Missing SR1010 kernel wrapper.');
+  fail(bytes.readUInt32LE(16) === 0, 'Unsupported SR1010 wrapper offset.');
+  const header = bytes.subarray(20, 0x214);
+  fail(header.subarray(0xf4, 0x104).equals(Buffer.from('333333336666666699999999cccccccc', 'hex')), 'Invalid SR1010 inner magic.');
+  fail(header.readUInt32LE(0xa4) === crc32(header.subarray(0, 0xa4)) && header.readUInt32LE(0x1fc) === crc32(header.subarray(0, 0x1fc)), 'SR1010 version-header CRC mismatch.');
+  fail(header.readUInt32LE(0x40) === 0 && header.readUInt32LE(0x48) === 0, 'Kernel slot unexpectedly includes a rootfs.');
+  fail(header.readUInt32LE(0x8c) === 0, 'Kernel wrapper requests a dedicated bootloader update.');
+  fail(header.readUInt32LE(0x30) + 0x214 === bytes.length, 'SR1010 body length mismatch.');
+  const body = bytes.length - 0x214;
+  // Match sr1010-mkfw.py. flash-single writes a separate header after the aligned body.
+  fail(body % 0x20000 === 0 && body + 9 * 0x20000 <= KERNEL_LIMIT, 'Invalid Stage-1 header alignment or reserve.');
+  fail(header.readUInt32LE(0x44) === bytes.length, 'Unexpected rootfs offset in kernel slot.');
+  fail(strings(header.subarray(0x6c, 0x8c))[0] === 'ZXSLC SR1010', 'Incorrect SR1010 product.');
+  const offset = header.readUInt32LE(0x38), length = header.readUInt32LE(0x34);
+  fail(offset === 0x214 + 0x180000 + 32 && length > 0 && length % 16 === 0 && offset + length <= bytes.length, 'SR1010 encrypted-kernel bounds mismatch.');
+  const magic = Buffer.concat([Buffer.from('33333333cccccccc88888888dddddddd', 'hex'), Buffer.alloc(16, 255)]);
+  fail(bytes.subarray(offset - 32, offset).equals(magic), 'SR1010 kernel marker mismatch.');
+  fail(header.readUInt32LE(0x98) === crc32(bytes.subarray(0x214, 0x214 + 0x180000)), 'SR1010 stage-2 loader CRC mismatch.');
+  const encrypted = bytes.subarray(offset, offset + length);
+  fail(header.readUInt32LE(0x3c) === crc32(encrypted), 'SR1010 kernel CRC mismatch.');
+  // Public format key from upstream sr1010-mkfw.py; this is not a device secret.
+  const cipher = crypto.createDecipheriv('aes-128-ecb', Buffer.from('SR101038c09ffb98', 'ascii'), null); cipher.setAutoPadding(false);
+  const fit = Buffer.concat([cipher.update(encrypted), cipher.final()]);
+  return { format: "sr1010-kernel-slot", version_header_verified: true, wrapper_crcs_verified: true, dedicated_bootloader_update: false, fit: verifyFit(fit) };
 }
 
 export function verifySquashfs(bytes) {
@@ -202,7 +223,7 @@ export function inspectSysupgrade(file) {
   const controlText = image.toString('utf8', control.offset, control.offset + control.size);
   fail(controlText.split(/\r?\n/).includes(`BOARD=${BOARD}`), 'Sysupgrade CONTROL board does not match SR1010 Max.');
   return { metadata: footer.metadata, fwtool_crc_verified: true, tar_headers_verified: true,
-    kernel: verifyStandardKernel(image.subarray(kernel.offset, kernel.offset + kernel.size)),
+    kernel: verifyZteKernel(image.subarray(kernel.offset, kernel.offset + kernel.size)),
     rootfs: verifySquashfs(image.subarray(root.offset, root.offset + root.size)) };
 }
 
@@ -215,6 +236,7 @@ export function verifyBuildConsistency(profiles, manifest, config, metadata, sou
   for (const line of manifest.trim().split(/\r?\n/)) {
     const m = line.match(/^(\S+)\s+-\s+(\S+)$/); fail(m && !packages.has(m[1]), 'Invalid or duplicate package manifest entry.'); packages.set(m[1], m[2]);
   }
+  fail(packages.has('zte-fwslot'), 'Missing zte-fwslot required by SR1010 Max flash-single.');
   const kernel = profiles.linux_kernel;
   fail(kernel && /^[0-9a-f]{32}$/.test(kernel.vermagic), 'Missing kernel ABI information.');
   fail(packages.get('kernel') === `${kernel.version}~${kernel.vermagic}-r${kernel.release}`, 'Kernel ABI differs between manifest and profiles.');

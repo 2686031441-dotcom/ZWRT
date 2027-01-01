@@ -241,11 +241,11 @@ async function main(phase) {
     `- 构建记录：https://github.com/${repo}/actions/runs/${run.id}\n` +
     '- 新版本附件完整校验后才切换 Latest；此前可用版本不参与暂存上传。\n' +
     '- 已核验机型、镜像、设备树、分区、软件包及 ABI；升级前仍需 sysupgrade -T 与配置兼容性检查。\n' +
-    '- 本包要求 ZWRT U-Boot、只读 stage2 和 0x780000 起始的 14.5 MiB 内核分区。旧 0x600000 布局禁止直接升级或强刷。\n' +
+    '- 仅适用于已合并的 16 MiB kernel@0x600000 + 106 MiB ubi@0x1600000。禁止向分离 stage2、原厂双槽或未知布局强刷。已校验版本头，未实机验证本构建断电冷启动。\n' +
     '- 后台只自动检查；下载、刷入由用户确认。\n';
   // Keep the stable tag namespace recognized by the AV5 Latest guard.
   const candidate = { tag: `sr1010-max-next-${run.id}-${run.run_attempt}`, target: provenance.synced_repository_commit,
-    revision: update.revision, source_commit: provenance.source_commit, title: 'SR1010 MAX master · 标准 FIT（需 ZWRT U-Boot）', body };
+    revision: update.revision, source_commit: provenance.source_commit, title: 'SR1010 MAX master · 16 MiB 引导槽（含版本头）', body };
   const files = fs.readdirSync('firmware').map(name => ({ name, file: path.join('firmware', name) }));
   files.push({ name: 'sr1010-max-build-record.tar.gz', file: 'sr1010-max-build-record.tar.gz' });
   for (const f of files) { f.bytes = fs.statSync(f.file).size; f.sha256 = digest(f.file); }

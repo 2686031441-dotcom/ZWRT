@@ -84,7 +84,7 @@ test('Reject wrong model and oversized partitions', () => {
   const metadata = { supported_devices: ['zte,zx279133-sr1010-max'], version: { target: 'zte/zx279133', board: 'zte_zx279133-sr1010-max' } };
   verifyMetadata(metadata);
   assert.throws(() => verifyMetadata({ ...metadata, supported_devices: ['zte,zx279133-sr1010'] }));
-  const entries = [{ name: 'sysupgrade-test/kernel', size: 14.5 * 1024 ** 2 }, { name: 'sysupgrade-test/root', size: 106 * 1024 ** 2 }];
+  const entries = [{ name: 'sysupgrade-test/kernel', size: 16 * 1024 ** 2 }, { name: 'sysupgrade-test/root', size: 106 * 1024 ** 2 }];
   verifyPartitionSizes(entries);
   assert.throws(() => verifyPartitionSizes([{ ...entries[0], size: entries[0].size + 1 }, entries[1]]));
   assert.throws(() => verifyPartitionSizes([entries[0], { ...entries[1], size: entries[1].size + 1 }]));

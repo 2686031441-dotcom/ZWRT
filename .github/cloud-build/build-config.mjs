@@ -122,7 +122,7 @@ export function verifyPartitionSizes(entries) {
   const kernel = entries.filter(e => /^sysupgrade-[^/]+\/kernel$/.test(e.name));
   const root = entries.filter(e => /^sysupgrade-[^/]+\/root$/.test(e.name));
   check(kernel.length === 1 && root.length === 1, 'Expected one sysupgrade kernel and rootfs.');
-  check(kernel[0].size > 0 && kernel[0].size <= KERNEL_LIMIT, 'Kernel exceeds the SR1010 Max 14.5 MiB slot.');
+  check(kernel[0].size > 0 && kernel[0].size <= KERNEL_LIMIT, 'Kernel exceeds the SR1010 Max 16 MiB slot.');
   check(root[0].size > 0 && root[0].size <= 106 * 1024 ** 2, 'Rootfs exceeds the SR1010 Max UBI partition.');
   return { kernel_bytes: kernel[0].size, kernel_limit_bytes: KERNEL_LIMIT,
     rootfs_bytes: root[0].size, rootfs_limit_bytes: 106 * 1024 ** 2 };
